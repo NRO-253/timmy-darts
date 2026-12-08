@@ -449,10 +449,10 @@ const dartNum=c=> c && c!=='M' ? +c.slice(1) : 0;
 const rulesOf=g=>Object.assign({}, LEGACY_RULES, (g&&g.rules)||{});
 
 // One turn, from `rem`, with the darts thrown so far. R.sub26 switches on 26 by subtraction,
-// R.f123 the 123 finish (last round: 1, 2, 3 from 123 wins). Timmy's combo is settled when the round ends (replay).
+// R.f123 the 123 finish (last round: 1, 2, 3 from 123 wins), R.combo Timmy's secret numbers while nobody has hit them this round.
 function evalTurn(rem, darts, R){
   R=R||{};
-  let r=rem, score=0, bust=false, out=false, att=0, used=0, sub=false, f123=false;
+  let r=rem, score=0, bust=false, out=false, att=0, used=0, sub=false, f123=false, combo=false, bonus=0;
   for(let i=0;i<darts.length;i++){
     const c=darts[i]; used++;
     if((r<=40 && r%2===0) || r===50) att++;            // a dart thrown with a one-dart finish on
@@ -467,8 +467,10 @@ function evalTurn(rem, darts, R){
   const nums=darts.map(dartNum), three=darts.length===3 && used===3;
   // 123 finish: from exactly 123 in the last round, the 1, the 2 and the 3 in that order (any ring) check out.
   if(R.f123 && rem===123 && three && !bust && !out && nums[0]===1 && nums[1]===2 && nums[2]===3){ r=0; score=rem; out=true; f123=true; }
+  // Timmy's combo: his three numbers in his order (any ring) take 50 more off, if that leaves 2 or more.
+  if(R.combo && three && !bust && !out && R.combo.every((n,i)=>nums[i]===n)){ combo=true; if(r-COMBO_BONUS>=2){ r-=COMBO_BONUS; score+=COMBO_BONUS; bonus=COMBO_BONUS; } }
   const clean26 = sub || (!bust && !out && darts.length===3 && raw===26 && darts[2]!=='M');
-  return {rem:r, score, sum:sub?26:raw, raw, bust, out, att, used, clean26, sub, f123, ended: bust || out || darts.length>=3};
+  return {rem:r, score, sum:sub?26:raw, raw, bust, out, att, used, clean26, sub, f123, combo, bonus, ended: bust || out || darts.length>=3};
 }
 
 // Replays a whole game from its turn log.
@@ -476,7 +478,8 @@ function replay(g){
   const R=rulesOf(g), S0=g.start||301, T=Math.max(1,g.t|0), ids=g.players.slice();
   const sub26 = !!(R.timmy && R.c26 && R.sub26);
   const comboOf = n => R.timmy && R.combo ? ((g.combo||[])[n-1]||null) : null;   // Timmy's three numbers for round n
-  const evAt = n => ({sub26, f123: !!(R.timmy && R.f123 && n>=L)});   // turn rules for round n
+  // Turn rules for the round being played. The combo is in play until someone hits it: one hit per round.
+  const evNow = () => ({sub26, f123: !!(R.timmy && R.f123 && r>=L), combo: cur && !cur.comboBy ? comboOf(r) : null});
   const mad = R.timmy && R.madness;                    // Super Madness: each throw is rolled when his round starts
   const tt = R.timmy && (R.freaky || mad) ? (g.tt||[]) : null;   // Freaky Friday: Timmy's darts, rolled when the game starts
   const throwOf = n => tt ? dsum(tt[n-1]) : T;
@@ -489,7 +492,7 @@ function replay(g){
   const free=n=> !R.timmy || !R.sitOut || (R.free12 && (mad ? n===1 : n<=2)) || (R.stell && n===stell) || (R.lastFree && n===L);
   const known=n=> !tt || n<=2 || r>=stell;               // what the players can know about round n
   const P={};
-  ids.forEach(id=>P[id]={id, rem:(g.starts&&g.starts[id])||S0, play:true, out:false, played:0, lastBeat:true, lastScore:null, last26:false, lastSub:false, lastDarts:null, lastSkip:false, lastBust:false, lastBonus:0, lastF123:false, lastDepR:0, sent:0, tokens:0, bank:[], lastTrade:false, lastTradeFrom:null, lastGift:null, lastBank:false, dep:0, wd:0, gave:0, got:0,
+  ids.forEach(id=>P[id]={id, rem:(g.starts&&g.starts[id])||S0, play:true, out:false, played:0, lastBeat:true, lastScore:null, last26:false, lastSub:false, lastDarts:null, lastSkip:false, lastBust:false, lastBonus:0, lastF123:false, vaulted:false, sent:0, tokens:0, bank:[], lastTrade:false, lastTradeFrom:null, lastGift:null, lastBank:false, dep:0, wd:0, gave:0, got:0,
     a:{turns:0,darts:0,points:0,att:0,outs:0,best:0,bestOut:0,c26:0,sat:0,busts:0,rolls:0,skips:0,banked:0,trades:0,combos:0,f123:0}});
   let r=1, timmy=S0, done=false, winner=null, queue=[];
   const rounds=[];
@@ -510,21 +513,10 @@ function replay(g){
     cur={r, turns:[], sat:ids.filter(id=>!P[id].play), timmy:R.timmy?Math.max(0,timmy):null, tthrow:th, tdarts:tt?(tt[r-1]||null):null, combo:comboOf(r)};
     if(!queue.length) endRound();                        // nobody throws: only Timmy plays this round
   }
-  // Timmy's combo stays secret during the round. When the round is over he reveals it, and every turn
-  // that hit his three numbers in his order (any ring) gets 50 more off, if that leaves 2 or more.
-  function revealCombo(settle){
-    const c=cur.combo; if(!c) return;
-    cur.revealed=true; if(!settle) return;
-    cur.turns.forEach(t=>{
-      if(t.skip || t.bust || t.out || t.trade || !t.d || t.d.length!==3 || !c.every((n,i)=>dartNum(t.d[i])===n)) return;
-      const p=P[t.p]; t.combo=true;
-      if(p.rem-COMBO_BONUS<2) return;
-      p.rem-=COMBO_BONUS; t.bonus=COMBO_BONUS; t.after=p.rem; p.a.combos++; p.lastBonus=COMBO_BONUS;
-      if(R.timmy && p.played===r) p.lastBeat=p.rem<timmy;   // the bonus counts for staying below Timmy
-    });
-  }
+  // Timmy's combo is secret until someone hits it; a combo nobody hit is revealed when the round is over.
+  const revealCombo=()=>{ if(cur && cur.combo) cur.revealed=true; };
   function endRound(){
-    revealCombo(true);
+    revealCombo();
     rounds.push(cur);
     if(r>=L){                                            // Timmy is through: only 26s get another round
       const next=ids.filter(id=>P[id].played===r && P[id].last26);
@@ -551,24 +543,25 @@ function replay(g){
       const a=P[t.p], b=P[t.to], log=(done ? (rounds[rounds.length-1]||cur) : cur);
       let okEv=false;
       if(t.ev==='give' && !done && bankOn && R.give26 && a && b && a!==b && a.tokens>0){ takeTok(a); addTok(b,a.id); a.gave++; b.got++; okEv=true; }
-      // At most one 26 per player goes into a vault each round, their own or someone else's.
-      else if(t.ev==='deposit' && bankOn && R.vault26 && a && a.tokens>0 && a.lastDepR!==r){ takeTok(a); a.dep++; a.lastDepR=r; okEv=true; }
-      else if(t.ev==='send' && bankOn && R.vault26 && R.give26 && a && t.to && t.to!==a.id && a.tokens>0 && a.lastDepR!==r){ takeTok(a); a.sent++; a.lastDepR=r; sent[t.to]=(sent[t.to]||0)+1; okEv=true; }
+      // At most one 26 per player goes into a vault each game, their own or someone else's.
+      else if(t.ev==='deposit' && bankOn && R.vault26 && a && a.tokens>0 && !a.vaulted){ takeTok(a); a.dep++; a.vaulted=true; okEv=true; }
+      else if(t.ev==='send' && bankOn && R.vault26 && R.give26 && a && t.to && t.to!==a.id && a.tokens>0 && !a.vaulted){ takeTok(a); a.sent++; a.vaulted=true; sent[t.to]=(sent[t.to]||0)+1; okEv=true; }
       else if(t.ev==='withdraw' && !done && bankOn && R.vault26 && a){ addTok(a,null); a.wd++; okEv=true; }
       if(okEv && log) (log.events=log.events||[]).push(t);
       continue;
     }
     if(done) break;
     if(t.p!==queue[0]) continue;
-    const p=P[t.p], before=p.rem, evR=evAt(r);
-    let e = t.skip ? {rem:p.rem, score:0, sum:0, raw:0, bust:false, out:false, att:0, used:0, clean26:false, sub:false, f123:false} : evalTurn(p.rem, t.d, evR);
+    const p=P[t.p], before=p.rem, evR=evNow();
+    let e = t.skip ? {rem:p.rem, score:0, sum:0, raw:0, bust:false, out:false, att:0, used:0, clean26:false, sub:false, f123:false, combo:false, bonus:0} : evalTurn(p.rem, t.d, evR);
     let s=e;
     if(t.skip) p.a.skips++;
     else {
-      if(t.o) s=evalTurn(p.rem, t.o, evR);             // personal stats use the darts really thrown
-      p.a.turns++; p.a.darts+=s.used; p.a.points+=s.score; p.a.att+=s.att;
+      if(t.o) s=evalTurn(p.rem, t.o, {...evR, combo:null});   // personal stats use the darts really thrown
+      const pts=s.score-(s.bonus||0);                   // the combo bonus isn't thrown: not in the average
+      p.a.turns++; p.a.darts+=s.used; p.a.points+=pts; p.a.att+=s.att;
       if(s.bust) p.a.busts++;
-      if(s.score>p.a.best) p.a.best=s.score;
+      if(pts>p.a.best) p.a.best=pts;
       if(s.clean26 && R.timmy && R.c26) p.a.c26++;
       if(t.o) p.a.rolls++;
       if(s.out){ p.a.outs++; p.a.bestOut=Math.max(p.a.bestOut,s.score); }
@@ -581,26 +574,27 @@ function replay(g){
       from=takeTok(p, t.trade===true ? 'own' : t.trade);
       traded=true; p.a.trades++;
       if(from && from!==p.id && P[from]){
-        const gv=P[from], pts=e.score;
+        const gv=P[from], pts=e.score-(e.bonus||0);
         if(pts>0 && gv.rem-pts>=2){ gv.rem-=pts; gift={to:from, pts}; if(gv.played===r) gv.lastBeat=!R.timmy || gv.rem<timmy; }
         else gift={to:from, pts:0};
       }
-      e={...e, rem:before, score:0, sum:0, bust:false, clean26:false, sub:false};
+      e={...e, rem:before, score:0, sum:0, bust:false, clean26:false, sub:false, combo:false, bonus:0};
     }
+    if(e.combo && !traded){ cur.comboBy=t.p; cur.revealed=true; if(e.bonus) p.a.combos++; }   // hit: revealed, and used up for this round
     p.rem=e.rem; p.played=r; p.lastScore=e.score; p.last26=traded || (R.timmy && R.c26 && e.clean26); p.lastSub=e.sub;
-    p.lastDarts=t.skip?null:t.d; p.lastSkip=!!t.skip; p.lastBust=e.bust; p.lastBonus=0; p.lastF123=e.f123;
+    p.lastDarts=t.skip?null:t.d; p.lastSkip=!!t.skip; p.lastBust=e.bust; p.lastBonus=e.bonus||0; p.lastF123=e.f123;
     p.lastBeat=!R.timmy || e.rem<timmy;
     // A 26 nobody needed (already below Timmy, or next round known to be free) is banked for later.
     if(!traded && p.last26 && R.trade26 && r<L && (e.rem<timmy || (free(r+1) && known(r+1)))){ banked=true; addTok(p,null); p.a.banked++; }
     p.lastTrade=traded; p.lastTradeFrom=traded?(from||'own'):null; p.lastGift=gift; p.lastBank=banked;
     cur.turns.push({p:t.p, d:t.d, skip:!!t.skip, score:e.score, bust:e.bust, out:e.out, c26:p.last26, sub:e.sub, beat:p.lastBeat,
-      rnd:!!t.o, own:t.o?(s.bust?'bust':s.score):null, o:t.o||null, before, after:e.rem, trade:traded, tradeFrom:traded?(from||'own'):null, gift, bank:banked, bonus:0, combo:false, f123:e.f123});
+      rnd:!!t.o, own:t.o?(s.bust?'bust':s.score):null, o:t.o||null, before, after:e.rem, trade:traded, tradeFrom:traded?(from||'own'):null, gift, bank:banked, bonus:e.bonus||0, combo:!!e.combo, f123:e.f123});
     queue.shift();
-    if(e.out){ done=true; winner=t.p; revealCombo(false); rounds.push(cur); continue; }   // later entries can only be vault moves; no combo bonus in a round cut short
+    if(e.out){ done=true; winner=t.p; revealCombo(); rounds.push(cur); continue; }   // later entries can only be vault moves
     if(!queue.length) endRound();
   }
   const needCombo = !!(R.timmy && R.combo && !done && (g.combo||[]).length<r);
-  return {R,evR:evAt(r),evAt,S0,T,tt,mad,needThrow,needCombo,L,stell,free,ids,P,r,timmy:Math.max(0,timmy),done,winner,queue,rounds,cur,sent};
+  return {R,evR:evNow(),S0,T,tt,mad,needThrow,needCombo,L,stell,free,ids,P,r,timmy:Math.max(0,timmy),done,winner,queue,rounds,cur,sent};
 }
 function phaseOf(st,r){
   if(!st.R.timmy) return '';
@@ -844,10 +838,10 @@ const RULE_DEFS=[
   {k:'sub26', name:'26 by subtraction', needs:['timmy','c26'], text:x=>`If your first two darts make more than 26 and your third dart is exactly the difference, it's subtracted and the turn counts as 26 (20, 20, then 14: 40 − 14 = 26). It counts like a clean 26 and you go down by 26. You can't choose: it always applies, even when that third dart would have checked you out.`},
   {k:'trade26', name:'Trade a 26', needs:['timmy','c26'], text:x=>`A 26 you didn't need (you were below Timmy anyway, or the next round is free) is banked. In a later round where your turn isn't enough to throw on, you can trade the banked 26 to throw on anyway. As the price, that turn scores 0. You can bank several; in the last round and overtime a traded 26 gets you another round like a real one.`},
   {k:'give26', name:'Give a 26 away', needs:['timmy','c26','trade26'], text:x=>`During the game you can give one of your banked 26s to another player in the same game. When they trade it, they score 0 for that turn as usual, and the points they threw come off your score instead, as long as that leaves you at 2 or more. Your own banked 26s are given away first. With the 26 vault on, you can also send a banked 26 into the vault of anyone not in the game, and 26s in a vault can go from any player to any other at any time.`},
-  {k:'vault26', name:'26 vault', needs:['timmy','c26','trade26'], text:x=>`Each player has a vault that lasts from game to game. Put a banked 26 in the vault during the game or on the result screen, and take it out in a later game to use it there. Only one 26 per player can go into a vault each round (sending one to someone else's vault counts too). Banked 26s left outside the vault are lost when the game ends.`},
+  {k:'vault26', name:'26 vault', needs:['timmy','c26','trade26'], text:x=>`Each player has a vault that lasts from game to game. Put a banked 26 in the vault during the game or on the result screen, and take it out in a later game to use it there. Only one 26 per player can go into a vault each game (sending one to someone else's vault counts too). Banked 26s left outside the vault are lost when the game ends.`},
   {k:'f123', name:'123 finish', needs:['timmy'], text:x=>`In the last round and in overtime, if you start your turn on exactly 123, you can also win by hitting the 1, the 2 and the 3, in that order. Any ring counts (single, double or treble). Normal checkouts from 123 still work too.`},
   {k:'roll', name:'Stellrunde roll', needs:['timmy'], text:x=>`In the Stellrunde, after your darts, you can swap your result for a random one: three virtual darts that land anywhere on the board, each field as likely as its area. Totals around 30 to 40 come up most often, 180 about once in 43 million. A random result is final and can't be undone.`},
-  {k:'combo', name:"Timmy's combo", needs:['timmy'], text:x=>`At the start of every round Timmy secretly thinks of three different numbers. Nobody sees them until the round is over. Then he reveals them, and everyone who hit them with their three darts in that order, any ring, gets ${COMBO_BONUS} more off their score, as long as that leaves them at 2 or more. The bonus counts for being below Timmy for the next round. It doesn't change whether a turn counts as a 26; a bust or a traded turn gets no bonus, and if someone checks out, the round ends without one.`},
+  {k:'combo', name:"Timmy's combo", needs:['timmy'], text:x=>`At the start of every round Timmy secretly thinks of three different numbers. The first player to hit them with their three darts in that order, any ring, reveals them and gets ${COMBO_BONUS} more off their score right away, as long as that leaves them at 2 or more. Only one player can hit it each round: after that it's used up. If nobody hits it, Timmy reveals it when the round is over. The bonus doesn't change whether a turn counts as a 26; a bust or a checkout gets no bonus.`},
   {k:'skip', name:'Skip your turn', text:x=>`Instead of throwing, you can skip your turn and your score stays where it is. Handy in the last round when you can't finish with three darts: skipping there ends your game, like a turn without a 26.`},
 ];
 const ruleName=k=>(RULE_DEFS.find(d=>d.k===k)||{}).name||k;
@@ -1036,19 +1030,19 @@ function bankPanel(st, ended){
   const rows=st.ids.filter(id=>st.P[id].tokens>0 || (!ended && (vault[id]||0)>0));
   if(!rows.length) return '';
   const li=rows.map(id=>{
-    const p=st.P[id], v=vault[id]||0, vaulted=p.lastDepR===st.r;
+    const p=st.P[id], v=vault[id]||0, vaulted=p.vaulted;
     // In the game a banked 26 goes to a player's bank; anyone else (or anyone, once the game is over) gets it in their vault.
     const inGame = !ended && R.give26 ? st.ids.filter(x=>x!==id) : [];
     const toVault = R.give26 && R.vault26 && !vaulted ? Object.keys(S.players).filter(x=>x!==id && !inGame.includes(x) && !S.players[x].archived).sort((a,b)=>nm(a).localeCompare(nm(b))) : [];
     const acts=[];
     if(p.tokens>0 && (inGame.length || toVault.length)) acts.push(`<button class="btn small" data-act="giveFrom" data-v="${id}" aria-pressed="${S.giveFrom===id}">Give…</button>`);
-    if(R.vault26 && p.tokens>0) acts.push(`<button class="btn small" data-act="deposit" data-v="${id}" ${vaulted?'disabled':''}>${vaulted?'Vaulted this round':'To vault'}</button>`);
+    if(R.vault26 && p.tokens>0) acts.push(`<button class="btn small" data-act="deposit" data-v="${id}" ${vaulted?'disabled':''}>${vaulted?'Vaulted this game':'To vault'}</button>`);
     if(!ended && R.vault26 && v>0 && !p.out) acts.push(`<button class="btn small" data-act="withdraw" data-v="${id}">From vault</button>`);
     return `<li><span class="who">${esc(nm(id))} <span class="note">${p.tokens?`${p.tokens} banked${p.bank.some(x=>x)?` (${[...new Set(p.bank.filter(x=>x))].map(x=>`${p.bank.filter(y=>y===x).length} from ${esc(nm(x))}`).join(', ')})`:''}`:'none banked'}${R.vault26?` · vault ${v}`:''}</span></span>
       <span class="acts">${acts.join('')}</span>
       ${S.giveFrom===id?`<span class="give-to"><span class="note">Give to</span>${inGame.map(o=>`<button class="btn small" data-act="give" data-v="${id}:${o}">${esc(nm(o))}</button>`).join('')}${toVault.map(o=>`<button class="btn small" data-act="send" data-v="${id}:${o}">${esc(nm(o))}'s vault</button>`).join('')}</span>`:''}</li>`;
   }).join('');
-  return `<section class="bank"><h3>Banked 26s</h3><ul>${li}</ul>${R.vault26?'<p class="note">One 26 per player can go into a vault each round.</p>':''}${ended?'<p class="note">Banked 26s not put in a vault are lost once you leave this screen.</p>':''}</section>`;
+  return `<section class="bank"><h3>Banked 26s</h3><ul>${li}</ul>${R.vault26?'<p class="note">One 26 per player can go into a vault each game.</p>':''}${ended?'<p class="note">Banked 26s not put in a vault are lost once you leave this screen.</p>':''}</section>`;
 }
 // Score entry as a dartboard. Rings are widened so every field is easy to tap; the order is the real board's.
 function padBoard(locked){
@@ -1096,11 +1090,14 @@ function gameHTML(g){
     track=`<div class="track num" aria-label="Rounds">${cells.join('')}</div><p class="legend">${leg}</p>`;
   }
   let comboBar='';
-  if(R.timmy && R.combo){                                // secret this round; the last finished round's is revealed
+  if(R.timmy && R.combo && st.cur && st.cur.combo){    // secret until someone hits it; then shown with who got it
+    const c=st.cur, hit=c.comboBy ? c.turns.find(t=>t.combo) : null;
     const prev=st.rounds.slice().reverse().find(rd=>rd.combo && rd.revealed);
-    const hits=prev ? prev.turns.filter(t=>t.combo) : [];
-    comboBar=`<div class="combo"><span class="eyebrow">Timmy's combo</span><b class="num">? → ? → ?</b><span class="note">secret until round ${st.r} is over, then ${COMBO_BONUS} more off for whoever hit it</span></div>`
-      + (prev ? `<p class="legend">Round ${prev.r}: Timmy's combo was <b class="sisal">${prev.combo.join(' → ')}</b>. ${hits.length ? hits.map(t=>`${esc(nm(t.p))} hit it${t.bonus?`: −${t.bonus}`:' (no bonus, it would leave less than 2)'}`).join(', ') : 'Nobody hit it.'}</p>` : '');
+    const prevHit=prev ? prev.turns.find(t=>t.combo) : null;
+    comboBar = hit
+      ? `<div class="combo"><span class="eyebrow">Timmy's combo</span><b class="num"><i class="hit">${c.combo.join(' → ')}</i></b><span class="note">${esc(nm(hit.p))} hit it${hit.bonus?`: −${hit.bonus}`:' (no bonus, it would have left less than 2)'}. Used up for this round.</span></div>`
+      : `<div class="combo"><span class="eyebrow">Timmy's combo</span><b class="num">? → ? → ?</b><span class="note">secret: the first to hit his three numbers in order gets ${COMBO_BONUS} more off</span></div>`;
+    if(prev && prev.r===st.r-1) comboBar+=`<p class="legend">Round ${prev.r}: Timmy's combo was <b class="sisal">${prev.combo.join(' → ')}</b>. ${prevHit ? `${esc(nm(prevHit.p))} hit it${prevHit.bonus?`: −${prevHit.bonus}`:''}.` : 'Nobody hit it.'}</p>`;
   }
 
   // hint for the player throwing
@@ -1127,6 +1124,8 @@ function gameHTML(g){
     const more = st.r>=st.L ? 'you get another round' : 'you throw next round';
     if(e.sub) lines.push(`<strong class="good">${dv(S.pending[0])+dv(S.pending[1])} − ${dv(S.pending[2])} = 26 by subtraction: ${more}.</strong>`);
     else if(keep26) lines.push(`<strong class="good">Clean 26: ${more}.</strong>`);
+    if(e.bonus) lines.push(`<strong class="good">Timmy's combo! ${e.bonus} more off: ${e.rem} left.</strong>`);
+    else if(e.combo) lines.push(`<span class="warn">Timmy's combo! But ${COMBO_BONUS} more would leave you below 2, so no bonus.</span>`);
     if(willBank) lines.push('<span class="sisal">You didn\'t need this 26, so it gets banked for later.</span>');
     if(trading) lines.push(tradeLine(more));
     else if(canTrade) lines.push(`<span class="sisal">Not enough to throw on. You can trade a banked 26: ${more}, but this turn scores 0 for you${tradeOpts.some(o=>o!=='own')?', and with a gifted 26 your points go to the giver':''}.</span>`);
@@ -1257,7 +1256,7 @@ function resultHTML(g){
     const td=lv.today;
     detail=`${st.r>st.L?'Nobody checked out or threw another 26 in overtime':R.c26?`Nobody checked out or threw a clean 26 in round ${st.r}`:`Nobody checked out in round ${st.r}`}. He stays at <b>${lv.t}</b>.${cfg().dayRule&&td.w===0?` If nobody beats him today, he drops to ${Math.max(1,lv.t-1)} tomorrow.`:''}`;
   }
-  { const lr=st.rounds[st.rounds.length-1]; if(lr && lr.combo && human) detail+=` Timmy's secret combo in that round was ${lr.combo.join(' → ')}.`; }
+  { const lr=st.rounds[st.rounds.length-1]; if(lr && lr.combo && human && !lr.comboBy) detail+=` Timmy's secret combo in that round was ${lr.combo.join(' → ')}.`; }
   if(st.tt){ const th=st.rounds.filter(rd=>rd.tthrow!=null).map(rd=>rd.tthrow);
     if(th.length){ const av=th.reduce((a,b)=>a+b,0)/th.length, f=g.form||BOARD.avg;
       detail+=` ${timmyName(st)} was ${f>=BOARD.avg+8?'on hot form':f<=BOARD.avg-8?'on cold form':'in normal form'}: ${av.toFixed(1)} per throw this game (long-run average ${Math.round(BOARD.avg)}), rounds from ${Math.min(...th)} to ${Math.max(...th)}.`; } }
@@ -2045,13 +2044,11 @@ function turnMoment(before, after, turn){
     out.push({title:'Three in a bed!', sub:`${who}: ${d.map(dartText).join(' · ')}`, mood:'gold', confetti:true});
   else if(e.score>=100) out.push({title:e.score>=140?`Ton ${e.score-100}!`:'Ton!', sub:`${who} scores ${e.score}`, mood:'gold', confetti:e.score>=140});
   else if(d.length===3 && d.every(c=>c==='M')) out.push({title:'Triple miss', sub:`${who} hits nothing`, mood:'sad'});
+  if(e.bonus && !tr.trade) out.push({title:'Mind reader!', sub:`${who} hits Timmy's combo ${before.cur.combo.join(' → ')}: −${e.bonus}`, mood:'gold', confetti:true, ms:3000});
   return out;
 }
 function roundMoment(before, after){
-  const mind=[];                                         // the round just ended: Timmy reveals his combo
-  if(after.rounds.length>before.rounds.length){ const rd=after.rounds[after.rounds.length-1];
-    if(rd.combo && rd.revealed) rd.turns.filter(t=>t.bonus).forEach(t=>mind.push({title:'Mind reader!', sub:`${nm(t.p)} hit Timmy's combo ${rd.combo.join(' → ')}: −${t.bonus}`, mood:'gold', confetti:true, ms:3000})); }
-  return mind.concat(roundBanner(before, after));
+  return roundBanner(before, after);
 }
 function roundBanner(before, after){
   if(after.done) return after.winner==='timmy' ? [{title:`${timmyName(after)} wins!`, sub:'Better luck next game', mood:'timmy', ms:3000}] : [];
