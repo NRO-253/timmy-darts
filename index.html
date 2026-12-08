@@ -123,6 +123,11 @@ main{flex:1;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:m
 .cell.now{background:var(--red);color:#fff;opacity:1;border-color:var(--red)}
 .cell .mk{position:absolute;top:-7px;right:-5px;font-size:10px;font-family:var(--body);font-weight:800;background:var(--sisal);color:var(--sisal-ink);border-radius:4px;padding:0 3px;line-height:14px}
 .legend{font-size:13px;color:var(--muted)}
+.combo{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;background:var(--panel-2);border:1px dashed var(--sisal);border-radius:10px;padding:8px 12px}
+.combo b{font-family:var(--display);font-weight:900;font-size:26px;letter-spacing:.03em;color:var(--sisal);font-variant-numeric:tabular-nums}
+.combo b i{font-style:normal}
+.combo b i.hit{color:var(--green)}
+.tv .combo b{font-size:32px}
 .row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:12px 16px;border-radius:12px;background:var(--panel);border:2px solid transparent}
 .row.now{border-color:var(--red);background:var(--panel-2)}
 .row.sit .rem,.row.out .rem{color:var(--muted)}
@@ -437,14 +442,17 @@ const dsum=d=>(d||[]).reduce((a,c)=>a+dv(c),0);
 
 // House rules a game is played with. New games copy the switches from the Rules tab;
 // games saved before the switches existed play with LEGACY_RULES.
-const DEFAULT_RULES={timmy:true, freaky:false, madness:false, trade26:true, give26:true, vault26:true, sitOut:true, free12:true, stell:true, lastFree:true, c26:true, sub26:true, roll:true, skip:true};
-const LEGACY_RULES=Object.assign({}, DEFAULT_RULES, {sub26:false, trade26:false, give26:false, vault26:false});
+const DEFAULT_RULES={timmy:true, freaky:false, madness:false, trade26:true, give26:true, vault26:true, sitOut:true, free12:true, stell:true, lastFree:true, c26:true, sub26:true, f123:true, roll:true, combo:true, skip:true};
+const LEGACY_RULES=Object.assign({}, DEFAULT_RULES, {sub26:false, trade26:false, give26:false, vault26:false, f123:false, combo:false});
+const COMBO_BONUS=50;
+const dartNum=c=> c && c!=='M' ? +c.slice(1) : 0;
 const rulesOf=g=>Object.assign({}, LEGACY_RULES, (g&&g.rules)||{});
 
-// One turn, from `rem`, with the darts thrown so far. R.sub26 switches on 26 by subtraction.
+// One turn, from `rem`, with the darts thrown so far. R.sub26 switches on 26 by subtraction,
+// R.f123 the 123 finish (last round: 1, 2, 3 from 123 wins), R.combo Timmy's three numbers for this round.
 function evalTurn(rem, darts, R){
   R=R||{};
-  let r=rem, score=0, bust=false, out=false, att=0, used=0, sub=false;
+  let r=rem, score=0, bust=false, out=false, att=0, used=0, sub=false, f123=false, combo=false, bonus=0;
   for(let i=0;i<darts.length;i++){
     const c=darts[i]; used++;
     if((r<=40 && r%2===0) || r===50) att++;            // a dart thrown with a one-dart finish on
@@ -456,15 +464,22 @@ function evalTurn(rem, darts, R){
   }
   if(bust){ r=rem; score=0; }
   const raw=dsum(darts);
+  const nums=darts.map(dartNum), three=darts.length===3 && used===3;
+  // 123 finish: from exactly 123 in the last round, the 1, the 2 and the 3 in that order (any ring) check out.
+  if(R.f123 && rem===123 && three && !bust && !out && nums[0]===1 && nums[1]===2 && nums[2]===3){ r=0; score=rem; out=true; f123=true; }
+  // Timmy's combo: his three numbers in his order (any ring) take 50 more off, if that leaves 2 or more.
+  if(R.combo && three && !bust && !out && R.combo.every((n,i)=>nums[i]===n)){ combo=true; if(r-COMBO_BONUS>=2){ r-=COMBO_BONUS; score+=COMBO_BONUS; bonus=COMBO_BONUS; } }
   const clean26 = sub || (!bust && !out && darts.length===3 && raw===26 && darts[2]!=='M');
-  return {rem:r, score, sum:sub?26:raw, raw, bust, out, att, used, clean26, sub, ended: bust || out || darts.length>=3};
+  return {rem:r, score, sum:sub?26:raw, raw, bust, out, att, used, clean26, sub, f123, combo, bonus, ended: bust || out || darts.length>=3};
 }
 
 // Replays a whole game from its turn log.
 function replay(g){
   const R=rulesOf(g), S0=g.start||301, T=Math.max(1,g.t|0), ids=g.players.slice();
-  const evR={sub26: R.timmy && R.c26 && R.sub26};
-  const mad = R.timmy && R.madness;                     // Super Madness: each throw is rolled when his round starts
+  const sub26 = !!(R.timmy && R.c26 && R.sub26);
+  const comboOf = n => R.timmy && R.combo ? ((g.combo||[])[n-1]||null) : null;   // Timmy's three numbers for round n
+  const evAt = n => ({sub26, f123: !!(R.timmy && R.f123 && n>=L), combo: comboOf(n)});   // turn rules for round n
+  const mad = R.timmy && R.madness;                    // Super Madness: each throw is rolled when his round starts
   const tt = R.timmy && (R.freaky || mad) ? (g.tt||[]) : null;   // Freaky Friday: Timmy's darts, rolled when the game starts
   const throwOf = n => tt ? dsum(tt[n-1]) : T;
   let L=Infinity, needThrow=false;
@@ -476,14 +491,14 @@ function replay(g){
   const free=n=> !R.timmy || !R.sitOut || (R.free12 && (mad ? n===1 : n<=2)) || (R.stell && n===stell) || (R.lastFree && n===L);
   const known=n=> !tt || n<=2 || r>=stell;               // what the players can know about round n
   const P={};
-  ids.forEach(id=>P[id]={id, rem:(g.starts&&g.starts[id])||S0, play:true, out:false, played:0, lastBeat:true, lastScore:null, last26:false, lastSub:false, lastDarts:null, lastSkip:false, lastBust:false, tokens:0, bank:[], lastTrade:false, lastTradeFrom:null, lastGift:null, lastBank:false, dep:0, wd:0, gave:0, got:0,
-    a:{turns:0,darts:0,points:0,att:0,outs:0,best:0,bestOut:0,c26:0,sat:0,busts:0,rolls:0,skips:0,banked:0,trades:0}});
+  ids.forEach(id=>P[id]={id, rem:(g.starts&&g.starts[id])||S0, play:true, out:false, played:0, lastBeat:true, lastScore:null, last26:false, lastSub:false, lastDarts:null, lastSkip:false, lastBust:false, lastBonus:0, lastF123:false, tokens:0, bank:[], lastTrade:false, lastTradeFrom:null, lastGift:null, lastBank:false, dep:0, wd:0, gave:0, got:0,
+    a:{turns:0,darts:0,points:0,att:0,outs:0,best:0,bestOut:0,c26:0,sat:0,busts:0,rolls:0,skips:0,banked:0,trades:0,combos:0,f123:0}});
   let r=1, timmy=S0, done=false, winner=null, queue=[];
   const rounds=[];
   let cur=null;
 
   function beginRound(){                                 // rounds 1..L: Timmy throws first
-    if(mad && !tt[r-1]){ needThrow=true; queue=[]; cur={r, turns:[], sat:[], timmy:Math.max(0,timmy), tthrow:null, tdarts:null}; return; }
+    if(mad && !tt[r-1]){ needThrow=true; queue=[]; cur={r, turns:[], sat:[], timmy:Math.max(0,timmy), tthrow:null, tdarts:null, combo:comboOf(r)}; return; }
     const th = R.timmy ? throwOf(r) : null;
     if(R.timmy) timmy-=th;
     if(mad && timmy<=0 && L===Infinity) L=r;             // only now is his last round known
@@ -494,7 +509,7 @@ function replay(g){
       if(!p.play) p.a.sat++;
     });
     queue=ids.filter(id=>P[id].play);
-    cur={r, turns:[], sat:ids.filter(id=>!P[id].play), timmy:R.timmy?Math.max(0,timmy):null, tthrow:th, tdarts:tt?(tt[r-1]||null):null};
+    cur={r, turns:[], sat:ids.filter(id=>!P[id].play), timmy:R.timmy?Math.max(0,timmy):null, tthrow:th, tdarts:tt?(tt[r-1]||null):null, combo:comboOf(r)};
     if(!queue.length) endRound();                        // nobody throws: only Timmy plays this round
   }
   function endRound(){
@@ -505,7 +520,7 @@ function replay(g){
       if(!next.length){ done=true; winner='timmy'; queue=[]; return; }
       r++;
       queue=next.slice();
-      cur={r, turns:[], sat:[], timmy:null, tthrow:null, tdarts:null};
+      cur={r, turns:[], sat:[], timmy:null, tthrow:null, tdarts:null, combo:comboOf(r)};
     } else { r++; beginRound(); }
   }
   beginRound();
@@ -530,8 +545,8 @@ function replay(g){
     }
     if(done) break;
     if(t.p!==queue[0]) continue;
-    const p=P[t.p], before=p.rem;
-    let e = t.skip ? {rem:p.rem, score:0, sum:0, raw:0, bust:false, out:false, att:0, used:0, clean26:false, sub:false} : evalTurn(p.rem, t.d, evR);
+    const p=P[t.p], before=p.rem, evR=evAt(r);
+    let e = t.skip ? {rem:p.rem, score:0, sum:0, raw:0, bust:false, out:false, att:0, used:0, clean26:false, sub:false, f123:false, combo:false, bonus:0} : evalTurn(p.rem, t.d, evR);
     let s=e;
     if(t.skip) p.a.skips++;
     else {
@@ -542,6 +557,8 @@ function replay(g){
       if(s.clean26 && R.timmy && R.c26) p.a.c26++;
       if(t.o) p.a.rolls++;
       if(s.out){ p.a.outs++; p.a.bestOut=Math.max(p.a.bestOut,s.score); }
+      if(s.bonus) p.a.combos++;
+      if(s.f123) p.a.f123++;
     }
     // Trading a banked 26: the turn scores 0 for you but counts like a 26 for throwing on.
     // If someone gave you that 26, the points of this turn come off the giver's score instead.
@@ -554,21 +571,22 @@ function replay(g){
         if(pts>0 && gv.rem-pts>=2){ gv.rem-=pts; gift={to:from, pts}; if(gv.played===r) gv.lastBeat=!R.timmy || gv.rem<timmy; }
         else gift={to:from, pts:0};
       }
-      e={...e, rem:before, score:0, sum:0, bust:false, clean26:false, sub:false};
+      e={...e, rem:before, score:0, sum:0, bust:false, clean26:false, sub:false, combo:false, bonus:0};
     }
     p.rem=e.rem; p.played=r; p.lastScore=e.score; p.last26=traded || (R.timmy && R.c26 && e.clean26); p.lastSub=e.sub;
-    p.lastDarts=t.skip?null:t.d; p.lastSkip=!!t.skip; p.lastBust=e.bust;
+    p.lastDarts=t.skip?null:t.d; p.lastSkip=!!t.skip; p.lastBust=e.bust; p.lastBonus=e.bonus; p.lastF123=e.f123;
     p.lastBeat=!R.timmy || e.rem<timmy;
     // A 26 nobody needed (already below Timmy, or next round known to be free) is banked for later.
     if(!traded && p.last26 && R.trade26 && r<L && (e.rem<timmy || (free(r+1) && known(r+1)))){ banked=true; addTok(p,null); p.a.banked++; }
     p.lastTrade=traded; p.lastTradeFrom=traded?(from||'own'):null; p.lastGift=gift; p.lastBank=banked;
     cur.turns.push({p:t.p, d:t.d, skip:!!t.skip, score:e.score, bust:e.bust, out:e.out, c26:p.last26, sub:e.sub, beat:p.lastBeat,
-      rnd:!!t.o, own:t.o?(s.bust?'bust':s.score):null, o:t.o||null, before, after:e.rem, trade:traded, tradeFrom:traded?(from||'own'):null, gift, bank:banked});
+      rnd:!!t.o, own:t.o?(s.bust?'bust':s.score):null, o:t.o||null, before, after:e.rem, trade:traded, tradeFrom:traded?(from||'own'):null, gift, bank:banked, bonus:e.bonus, combo:e.combo, f123:e.f123});
     queue.shift();
     if(e.out){ done=true; winner=t.p; rounds.push(cur); continue; }   // later entries can only be vault moves
     if(!queue.length) endRound();
   }
-  return {R,evR,S0,T,tt,mad,needThrow,L,stell,free,ids,P,r,timmy:Math.max(0,timmy),done,winner,queue,rounds,cur};
+  const needCombo = !!(R.timmy && R.combo && !done && (g.combo||[]).length<r);
+  return {R,evR:evAt(r),evAt,S0,T,tt,mad,needThrow,needCombo,L,stell,free,ids,P,r,timmy:Math.max(0,timmy),done,winner,queue,rounds,cur};
 }
 function phaseOf(st,r){
   if(!st.R.timmy) return '';
@@ -599,12 +617,21 @@ function rollDarts(rand=Math.random, per=BOARD.per){
     out.push(c); }
   return out;
 }
+const gauss=rand=>Math.sqrt(-2*Math.log(1-rand()))*Math.cos(2*Math.PI*rand());
 // Timmy's form for one game: a target average drawn around the board average (sd 10, at most ±22).
 // Only over many games does it come out at the board average; a single game can be hot or cold.
 function drawForm(rand=Math.random){
-  const z=Math.sqrt(-2*Math.log(1-rand()))*Math.cos(2*Math.PI*rand());
-  const c=BOARD.avg-0.9;   // a game ends on the throw that takes him past 0, which nudges game averages up by about 0.9
-  return Math.round(Math.min(c+22, Math.max(c-22, c+10*z))*10)/10;
+  // A game ends on the throw that takes him past 0, and the round swings below make short hot games likelier,
+  // which nudges game averages up; centring 3.4 below the board average brings them back to it (simulated over many games).
+  const c=BOARD.avg-3.4;
+  return Math.round(Math.min(c+22, Math.max(c-22, c+10*gauss(rand)))*10)/10;
+}
+// Each round his aim swings around the game's form: usually by about 12, but 12 % of rounds are a flier
+// (20 to 60 above his form) and 18 % a stinker (12 to 30 below). Round totals spread about 27 instead of 19.
+function roundForm(form, rand=Math.random){
+  const f=form||BOARD.avg, u=rand();
+  const m = u<0.12 ? f+20+rand()*40 : u<0.30 ? f-12-rand()*18 : f+12*gauss(rand);
+  return Math.round(Math.min(150, Math.max(6, m)));
 }
 // Field odds tilted so three darts average `m`, keeping the board's shape (high fields get likelier when m is high).
 const _tilt={};
@@ -620,12 +647,21 @@ function tiltedPer(m){
 function ensureThrows(g){
   const R=rulesOf(g); if(!R.timmy || !R.madness) return g;
   let st=replay(g), guard=0;
-  const per=tiltedPer(g.form);
-  while(st.needThrow && guard++<200){ g.tt=(g.tt||[]).concat([rollDarts(Math.random, per)]); st=replay(g); }
+  while(st.needThrow && guard++<200){ g.tt=(g.tt||[]).concat([rollDarts(Math.random, tiltedPer(roundForm(g.form)))]); st=replay(g); }
   return g;
 }
+// Timmy's combo: three different numbers for each round, picked when the round is about to start.
+function pickCombo(rand=Math.random){ const a=[]; while(a.length<3){ const n=1+Math.floor(rand()*20); if(!a.includes(n)) a.push(n); } return a; }
+function ensureCombos(g){
+  const R=rulesOf(g); if(!R.timmy || !R.combo) return g;
+  let st=replay(g), guard=0;
+  while(st.needCombo && guard++<200){ g.combo=(g.combo||[]).concat([pickCombo()]); st=replay(g); }
+  return g;
+}
+const ensureRolls=g=>ensureCombos(ensureThrows(g));
 // Freaky Friday Timmy: all his throws are rolled when the game starts, until he reaches 0.
-function rollTimmy(start, rand=Math.random, per=BOARD.per){ const t=[]; let s=0; while(s<start){ const d=rollDarts(rand, per); t.push(d); s+=dsum(d); } return t; }
+// Each round is rolled with its own swing around the game's form.
+function rollTimmy(start, rand=Math.random, form=null){ const t=[]; let s=0; while(s<start){ const d=rollDarts(rand, tiltedPer(roundForm(form, rand))); t.push(d); s+=dsum(d); } return t; }
 const canFinish=rem=> rem>=2 && rem<=170 && ![169,168,166,165,163,162,159].includes(rem);
 // Checkout routes: every way to finish 2..170 with 1-3 darts, cheapest first.
 // Cost: 100 per dart, then the finishing double's popularity, then how hard the set-up darts are.
@@ -784,8 +820,8 @@ const timmyName=st=> st.mad?'Madness Timmy':st.tt?'Freaky Timmy':'Timmy';
 
 const RULE_DEFS=[
   {k:'timmy', name:'Timmy', text:x=>`Timmy throws ${x.T} at the start of every round, before everyone else. He reaches 0 in round ${x.L}, and that round is still played. If nobody checks out by then, Timmy wins. Switched off, it's a plain ${x.start} until someone checks out.`},
-  {k:'freaky', name:'Freaky Friday Timmy', needs:['timmy'], text:x=>`Instead of a fixed number, Timmy throws three random darts every round, with the board odds of the Stellrunde roll. Each game he has his own form: some games he averages 50 or more, some 25 or less, and only over many games does it come to about ${Math.round(BOARD.avg)}. Nobody knows in advance when he finishes: the Stellrunde and the last round are announced when they come. Switching this on switches Super Madness off.`},
-  {k:'madness', name:'Super Madness Timmy', needs:['timmy'], text:x=>`Timmy throws three random darts with the board odds and his own form for the game, hot or cold, about ${Math.round(BOARD.avg)} only over many games. Each throw is rolled only when his round starts, so not even the app knows when he finishes. Only round 1 and his last round are free rounds. Round 2 is a normal round and there is no Stellrunde, so no Stellrunde roll either. Switching this on switches Freaky Friday off.`},
+  {k:'freaky', name:'Freaky Friday Timmy', needs:['timmy'], text:x=>`Instead of a fixed number, Timmy throws three random darts every round, with the board odds of the Stellrunde roll. Each game he has his own form: some games he averages 50 or more, some 25 or less, and only over many games does it come to about ${Math.round(BOARD.avg)}. On top of that every round swings on its own: now and then he lands a 100-plus round out of nowhere, and just as often a round of 10 or less. Nobody knows in advance when he finishes: the Stellrunde and the last round are announced when they come. Switching this on switches Super Madness off.`},
+  {k:'madness', name:'Super Madness Timmy', needs:['timmy'], text:x=>`Timmy throws three random darts with the board odds and his own form for the game, hot or cold, about ${Math.round(BOARD.avg)} only over many games. Every round swings on its own too, from the odd 100-plus round to rounds of 10 or less. Each throw is rolled only when his round starts, so not even the app knows when he finishes. Only round 1 and his last round are free rounds. Round 2 is a normal round and there is no Stellrunde, so no Stellrunde roll either. Switching this on switches Freaky Friday off.`},
   {k:'sitOut', name:'Stay below Timmy', needs:['timmy'], text:x=>`After your turn, your remaining score has to be below Timmy's total (he has already thrown that round). If it isn't, you sit out the next round, then you throw again. How many points you scored in the turn doesn't matter.`},
   {k:'free12', name:'Rounds 1 and 2 free', needs:['timmy','sitOut'], text:x=>`Everyone throws in rounds 1 and 2.`},
   {k:'stell', name:'Stellrunde free', needs:['timmy','sitOut'], text:x=>`Everyone throws in the Stellrunde, the second to last round${x.freaky?'':` (round ${x.L-1})`}.`},
@@ -795,7 +831,9 @@ const RULE_DEFS=[
   {k:'trade26', name:'Trade a 26', needs:['timmy','c26'], text:x=>`A 26 you didn't need (you were below Timmy anyway, or the next round is free) is banked. In a later round where your turn isn't enough to throw on, you can trade the banked 26 to throw on anyway. As the price, that turn scores 0. You can bank several; in the last round and overtime a traded 26 gets you another round like a real one.`},
   {k:'give26', name:'Give a 26 away', needs:['timmy','c26','trade26'], text:x=>`During the game you can give one of your banked 26s to another player in the same game. When they trade it, they score 0 for that turn as usual, and the points they threw come off your score instead, as long as that leaves you at 2 or more. Your own banked 26s are given away first.`},
   {k:'vault26', name:'26 vault', needs:['timmy','c26','trade26'], text:x=>`Each player has a vault that lasts from game to game. Put a banked 26 in the vault during the game or on the result screen, and take it out in a later game to use it there. Banked 26s left outside the vault are lost when the game ends.`},
+  {k:'f123', name:'123 finish', needs:['timmy'], text:x=>`In the last round and in overtime, if you start your turn on exactly 123, you can also win by hitting the 1, the 2 and the 3, in that order. Any ring counts (single, double or treble). Normal checkouts from 123 still work too.`},
   {k:'roll', name:'Stellrunde roll', needs:['timmy'], text:x=>`In the Stellrunde, after your darts, you can swap your result for a random one: three virtual darts that land anywhere on the board, each field as likely as its area. Totals around 30 to 40 come up most often, 180 about once in 43 million. A random result is final and can't be undone.`},
+  {k:'combo', name:"Timmy's combo", needs:['timmy'], text:x=>`At the start of every round Timmy thinks of three different numbers, shown above the scoreboard. Hit them with your three darts in that order, any ring, and ${COMBO_BONUS} more points come off your score, as long as that leaves you at 2 or more. The bonus doesn't change whether your turn counts as a 26, and a checkout or a bust gets no bonus.`},
   {k:'skip', name:'Skip your turn', text:x=>`Instead of throwing, you can skip your turn and your score stays where it is. Handy in the last round when you can't finish with three darts: skipping there ends your game, like a turn without a 26.`},
 ];
 const ruleName=k=>(RULE_DEFS.find(d=>d.k===k)||{}).name||k;
@@ -832,7 +870,7 @@ function lobbyHTML(){
           <div><dt>Normal Timmy</dt><dd>${lv.t}</dd></div>
           <div><dt>Today</dt><dd>${lv.today.w}–${lv.today.l}</dd></div>
         </dl>
-        <p class="tc-why">Every game he has his own form, hot or cold. Nobody knows when he finishes, not even the app. Only round 1 and his last round are free. No Stellrunde.</p>
+        <p class="tc-why">Every game he has his own form, hot or cold, and every round swings on its own. Nobody knows when he finishes, not even the app. Only round 1 and his last round are free. No Stellrunde.</p>
       </section>`;
   else if(R.freaky) card=`<section class="timmy-card" aria-label="Freaky Friday Timmy">
         <span class="eyebrow">Freaky Friday Timmy throws</span>
@@ -843,7 +881,7 @@ function lobbyHTML(){
           <div><dt>Normal Timmy</dt><dd>${lv.t}</dd></div>
           <div><dt>Today</dt><dd>${lv.today.w}–${lv.today.l}</dd></div>
         </dl>
-        <p class="tc-why">Every game he has his own form, hot or cold. Nobody knows when he finishes. The Stellrunde is announced when it comes.</p>
+        <p class="tc-why">Every game he has his own form, hot or cold, and every round swings on its own. Nobody knows when he finishes. The Stellrunde is announced when it comes.</p>
       </section>`;
   else card=`<section class="timmy-card" aria-label="Timmy">
         <span class="eyebrow">Timmy throws</span>
@@ -913,10 +951,11 @@ function rowSub(st,id){
   else if(p.lastDarts){
     const d=`<span class="darts">${p.lastDarts.map(dartText).join(' · ')}</span>`;
     parts.push(p.lastBust?`${d} <span class="warn">bust</span>`
-      :p.lastSub?`${d} → 26 <span class="good">by subtraction</span>`
+      :p.lastSub?`${d} → 26 <span class="good">by subtraction</span>${p.lastBonus?` <span class="good">+ ${p.lastBonus} for Timmy's combo</span>`:''}`
       :p.lastTrade?(p.lastTradeFrom==='own'?`${d} <span class="good">traded a banked 26: scores 0, throws on</span>`
         :`${d} <span class="good">traded ${esc(nm(p.lastTradeFrom))}'s 26: scores 0, throws on${p.lastGift&&p.lastGift.pts?`, ${esc(nm(p.lastTradeFrom))} −${p.lastGift.pts}`:''}</span>`)
-      :`${d} = ${p.lastScore}${p.last26?' <span class="good">clean 26</span>':''}${p.lastBank?' <span class="sisal">banked</span>':''}`);
+      :p.lastF123?`${d} <span class="good">123 finish</span>`
+      :`${d} = ${p.lastScore}${p.last26?' <span class="good">clean 26</span>':''}${p.lastBonus?` <span class="good">incl. ${p.lastBonus} for Timmy's combo</span>`:''}${p.lastBank?' <span class="sisal">banked</span>':''}`);
   }
   if(!R.timmy) return parts.join('<span aria-hidden="true">·</span>');
   const nr=st.r+1, nextFree=st.free(nr) && knownRound(st,nr);
@@ -993,7 +1032,7 @@ function padBoard(locked){
 }
 function gameHTML(g){
   let st=replay(g);
-  if(st.needThrow){ g=ensureThrows(clone(g)); if(!S.readOnly) Store.put('games',g.id,g); st=replay(g); }
+  if(st.needThrow || st.needCombo){ g=ensureRolls(clone(g)); if(!S.readOnly) Store.put('games',g.id,g); st=replay(g); }
   const R=st.R;
   if(st.done) return `<div class="loading"><p>This game is finished.</p></div>`;
   const cur=st.queue[0], p=st.P[cur], e=evalTurn(p.rem,S.pending,st.evR);
@@ -1015,6 +1054,14 @@ function gameHTML(g){
       st.mad?'Timmy throws a fresh random throw first every round. No Stellrunde.':st.tt?'Timmy throws three random darts first every round.':`Timmy throws ${st.T} first.`].filter(Boolean).join(' ');
     track=`<div class="track num" aria-label="Rounds">${cells.join('')}</div><p class="legend">${leg}</p>`;
   }
+  const combo=st.evR.combo;
+  let comboBar='', comboK=0;
+  if(combo){                                             // how far the player throwing has got with it
+    let k=0; while(k<S.pending.length && k<3 && dartNum(S.pending[k])===combo[k]) k++;
+    if(k<S.pending.length) k=0;
+    comboK=k;
+    comboBar=`<div class="combo"><span class="eyebrow">Timmy's combo</span><b class="num">${combo.map((n,i)=>`<i class="${i<k?'hit':''}">${n}</i>`).join(' → ')}</b><span class="note">in this order, any ring: ${COMBO_BONUS} more off</span></div>`;
+  }
 
   // hint for the player throwing
   const keep26 = R.timmy && R.c26 && e.clean26;
@@ -1032,7 +1079,7 @@ function gameHTML(g){
   const rollNote = S.rolled ? `<strong class="sisal">Random result: ${e.raw}</strong><span>Three darts make ${e.raw} with a ${fmtPct(BOARD.sum[e.raw])} chance. Your own darts made ${dsum(S.rolled)}. A random result is final.</span>` : '';
   let hint='';
   if(e.bust) hint=`${rollNote}<strong class="warn">Bust.</strong><span>Score goes back to ${p.rem}. Confirm to move on.</span>${trading?tradeLine(st.r>=st.L?'you get another round':'you throw next round'):canTrade?'<span class="sisal">You can trade a banked 26 to throw on.</span>':''}`;
-  else if(e.out) hint=`${rollNote}<strong class="good">Checkout!</strong><span>Confirm to finish the game.</span>`;
+  else if(e.out) hint=`${rollNote}<strong class="good">${e.f123?'123 finish: 1 · 2 · 3!':'Checkout!'}</strong><span>Confirm to finish the game.</span>`;
   else {
     const lines=[];
     if(rollNote) lines.push(rollNote);
@@ -1040,10 +1087,15 @@ function gameHTML(g){
     const more = st.r>=st.L ? 'you get another round' : 'you throw next round';
     if(e.sub) lines.push(`<strong class="good">${dv(S.pending[0])+dv(S.pending[1])} − ${dv(S.pending[2])} = 26 by subtraction: ${more}.</strong>`);
     else if(keep26) lines.push(`<strong class="good">Clean 26: ${more}.</strong>`);
+    if(e.bonus) lines.push(`<strong class="good">Timmy's combo! ${e.bonus} more off: ${e.rem} left.</strong>`);
+    else if(e.combo) lines.push(`<span class="warn">Timmy's combo, but ${COMBO_BONUS} more would leave you below 2, so no bonus.</span>`);
+    if(!e.ended && comboK>0) lines.push(`<span class="sisal">Timmy's combo is on: ${combo[comboK]} next for ${COMBO_BONUS} more off.</span>`);
     if(willBank) lines.push('<span class="sisal">You didn\'t need this 26, so it gets banked for later.</span>');
     if(trading) lines.push(tradeLine(more));
     else if(canTrade) lines.push(`<span class="sisal">Not enough to throw on. You can trade a banked 26: ${more}, but this turn scores 0 for you${tradeOpts.some(o=>o!=='own')?', and with a gifted 26 your points go to the giver':''}.</span>`);
     const tip=cfg().tips ? checkoutTip(p.rem,S.pending,st.evR) : null, left=3-S.pending.length;
+    const f123on=!e.ended && st.evR.f123 && p.rem===123 && S.pending.every((c,i)=>dartNum(c)===i+1);
+    if(f123on) lines.push(`<strong class="tip">123 finish: ${[1,2,3].slice(S.pending.length).join(' · ')} to win (any ring)</strong>`);
     if(tip && tip.type==='out') lines.push(`<strong class="tip">Checkout: ${tip.route.map(dartText).join(' · ')}</strong>`);
     else if(tip) lines.push(`<span class="tip">No checkout with ${left} dart${left>1?'s':''} left. Set up with ${dartText(tip.dart)} to leave ${tip.leave} (D${tip.leave/2}).</span>`);
     const need26 = R.timmy && R.c26 && !e.ended && (st.r>=st.L || (R.sitOut && !nextFree && e.rem>=st.timmy));
@@ -1101,6 +1153,7 @@ function gameHTML(g){
         ${S.askEnd?`<div class="confirmbar"><p>Stop this game? It won't count for stats or Timmy.</p>
           <button class="btn small" data-act="noEnd">Keep playing</button><button class="btn small primary" data-act="yesEnd">Stop game</button></div>`:''}
         ${track}
+        ${comboBar}
         ${skipped}
       </section>
       ${timmyRow}
@@ -1114,10 +1167,11 @@ function gameHTML(g){
       <section class="log">
         <button class="toggle" data-act="log" aria-expanded="${S.showLog}">${S.showLog?'Hide':'Show'} round log (${st.rounds.length} finished)</button>
         ${S.showLog?`<ol>${rounds.length?rounds.map(rd=>`<li><b>Round ${rd.r}</b>
-          <span>${rd.turns.map(t=>`${esc(nm(t.p))} ${t.skip?'skipped':t.bust?'bust':t.score}${t.rnd?` (random, own darts ${t.own})`:''}${t.trade?(t.tradeFrom==='own'?' (traded a banked 26)':` (traded ${esc(nm(t.tradeFrom))}'s 26${t.gift&&t.gift.pts?`, ${esc(nm(t.tradeFrom))} −${t.gift.pts}`:''})`):t.sub?' (26 by subtraction)':t.c26?' (clean 26)':''}${R.timmy&&R.sitOut&&!t.skip&&!t.out&&!t.beat&&!t.c26&&rd.timmy?' (not below Timmy)':''}`).join(', ')||'Nobody threw'}</span>
+          <span>${rd.turns.map(t=>`${esc(nm(t.p))} ${t.skip?'skipped':t.bust?'bust':t.score}${t.rnd?` (random, own darts ${t.own})`:''}${t.trade?(t.tradeFrom==='own'?' (traded a banked 26)':` (traded ${esc(nm(t.tradeFrom))}'s 26${t.gift&&t.gift.pts?`, ${esc(nm(t.tradeFrom))} −${t.gift.pts}`:''})`):t.sub?' (26 by subtraction)':t.c26?' (clean 26)':''}${t.bonus?` (incl. ${t.bonus} for Timmy's combo)`:''}${t.f123?' (123 finish)':''}${R.timmy&&R.sitOut&&!t.skip&&!t.out&&!t.beat&&!t.c26&&rd.timmy?' (not below Timmy)':''}`).join(', ')||'Nobody threw'}</span>
           ${(rd.events||[]).length?`<span class="note sisal">${rd.events.map(evText).join('. ')}.</span>`:''}
           ${rd.sat.length?`<span class="note">Sat out: ${rd.sat.map(id=>esc(nm(id))).join(', ')}</span>`:''}
-          ${rd.timmy!==null?`<span class="note">Timmy threw ${rd.tthrow}, down to ${rd.timmy}</span>`:''}</li>`).join(''):'<li>No finished rounds yet.</li>'}</ol>`:''}
+          ${rd.timmy!==null?`<span class="note">Timmy threw ${rd.tthrow}, down to ${rd.timmy}</span>`:''}
+          ${rd.combo?`<span class="note">Timmy's combo: ${rd.combo.join(' → ')}</span>`:''}</li>`).join(''):'<li>No finished rounds yet.</li>'}</ol>`:''}
       </section>
     </div>
     <section class="pad${S.entry==='keys'?'':' compact'}" aria-label="Score entry">
@@ -1157,7 +1211,8 @@ function resultHTML(g){
     const lastTurn=st.rounds[st.rounds.length-1].turns.slice(-1)[0];
     const fin=lastTurn.d[lastTurn.d.length-1];
     title=`${esc(nm(g.winner))} wins`;
-    detail=`Checked out ${lastTurn.score} on ${fin==='D25'?'the bull':fin} in ${st.r>st.L?'overtime':'round '+st.r}.`;
+    detail=lastTurn.f123 ? `Won with the 123 finish, ${lastTurn.d.map(dartText).join(' · ')}, in ${st.r>st.L?'overtime':'round '+st.r}.`
+      : `Checked out ${lastTurn.score} on ${fin==='D25'?'the bull':fin} in ${st.r>st.L?'overtime':'round '+st.r}.`;
     if(R.timmy) detail+=lv.climb?` Timmy goes up to <b>${lv.t}</b> for the next game.`:` Timmy stays at <b>${lv.t}</b>.`;
   } else {
     title=`${timmyName(st)} wins`;
@@ -1166,7 +1221,7 @@ function resultHTML(g){
   }
   if(st.tt){ const th=st.rounds.filter(rd=>rd.tthrow!=null).map(rd=>rd.tthrow);
     if(th.length){ const av=th.reduce((a,b)=>a+b,0)/th.length, f=g.form||BOARD.avg;
-      detail+=` ${timmyName(st)} was ${f>=BOARD.avg+8?'on hot form':f<=BOARD.avg-8?'on cold form':'in normal form'}: ${av.toFixed(1)} per throw this game (long-run average ${Math.round(BOARD.avg)}).`; } }
+      detail+=` ${timmyName(st)} was ${f>=BOARD.avg+8?'on hot form':f<=BOARD.avg-8?'on cold form':'in normal form'}: ${av.toFixed(1)} per throw this game (long-run average ${Math.round(BOARD.avg)}), rounds from ${Math.min(...th)} to ${Math.max(...th)}.`; } }
   return `<div class="result">
     <section class="hero ${human?'win':'loss'}">
       <span class="eyebrow">${when(g.created)} · ${timmyLabel(g)}</span>
@@ -1275,6 +1330,7 @@ function playerPanel(games, ids){
   const max=Math.max(0,...Object.entries(c).filter(([k])=>k!=='M').map(([,v])=>v));
   const bins=heatBins(max);
   const selV=S.hmSel?(c[S.hmSel]||0):0;
+  const w26=ways26(games).per[id];
   return `<section class="panel">
     <div class="pp-head">
       <h2>Player detail</h2>
@@ -1305,6 +1361,7 @@ function playerPanel(games, ids){
           <span class="eyebrow">Most hit</span>
           <table class="toplist"><tbody>${top.map(([k,v])=>`<tr><td>${fieldName(k)}</td><td>${v}</td><td>${fmtPct(v/n)}</td></tr>`).join('')}</tbody></table>
         </div>
+        ${w26?`<div><span class="eyebrow">26s</span><p>${w26.n} in total: ${w26.clean} clean, ${w26.sub} by subtraction, ${w26.distinct} different way${w26.distinct===1?'':'s'}.${w26.fav?` Favourite: <b>${esc(w26.fav.label)}</b> (${w26.fav.n}×).`:''}</p></div>`:''}
         <div><span class="eyebrow">Achievements, all time</span>${badgeChips(badgeBook()[id])}</div>
         <button class="btn" data-act="exportPlayer">Export ${esc(nm(id))} (CSV)</button>
         <p class="note">Only darts really thrown count: own darts for random results, no skipped turns. Inner and outer singles are entered the same way, so both rings show the same single count.</p>
@@ -1420,9 +1477,9 @@ function statsHTML(){
   games.forEach(g=>{
     const st=replay(g);
     g.players.forEach(id=>{
-      const r=rows[id]||(rows[id]={id,games:0,wins:0,darts:0,points:0,att:0,outs:0,best:0,bestOut:0,c26:0,sat:0,busts:0,rolls:0,skips:0,banked:0,trades:0});
+      const r=rows[id]||(rows[id]={id,games:0,wins:0,darts:0,points:0,att:0,outs:0,best:0,bestOut:0,c26:0,sat:0,busts:0,rolls:0,skips:0,banked:0,trades:0,combos:0});
       const a=st.P[id].a; r.games++; if(g.winner===id) r.wins++;
-      ['darts','points','att','outs','c26','sat','busts','rolls','skips','banked','trades'].forEach(k=>r[k]+=a[k]);
+      ['darts','points','att','outs','c26','sat','busts','rolls','skips','banked','trades','combos'].forEach(k=>r[k]+=a[k]);
       r.best=Math.max(r.best,a.best); r.bestOut=Math.max(r.bestOut,a.bestOut);
     });
   });
@@ -1450,13 +1507,14 @@ function statsHTML(){
       <div><span class="eyebrow">Timmy throws now</span><b>${lv.t}</b></div>
     </div>
     ${list.length?`<div class="tablewrap"><table>
-      <thead><tr><th>Player</th><th>Games</th><th>Wins</th><th>Win %</th><th>3-dart avg</th><th>Checkout %</th><th>Best turn</th><th>Best finish</th><th>26s</th><th>Rounds sat out</th><th>Busts</th><th>Skipped turns</th><th>Random results</th><th>26s banked / traded</th></tr></thead>
+      <thead><tr><th>Player</th><th>Games</th><th>Wins</th><th>Win %</th><th>3-dart avg</th><th>Checkout %</th><th>Best turn</th><th>Best finish</th><th>26s</th><th>Rounds sat out</th><th>Busts</th><th>Skipped turns</th><th>Random results</th><th>26s banked / traded</th><th>Combo bonuses</th></tr></thead>
       <tbody>${list.map(r=>`<tr><td>${esc(nm(r.id))}</td><td>${r.games}</td><td>${r.wins}</td><td>${pct(r.wins,r.games)}</td>
         <td>${r.darts?(r.points/r.darts*3).toFixed(1):'–'}</td><td>${pct(r.outs,r.att)}<span class="note"> ${r.att?`(${r.outs}/${r.att})`:''}</span></td>
-        <td>${r.best||'–'}</td><td>${r.bestOut||'–'}</td><td>${r.c26}</td><td>${r.sat}</td><td>${r.busts}</td><td>${r.skips}</td><td>${r.rolls}</td><td>${r.banked} / ${r.trades}</td></tr>`).join('')}</tbody>
+        <td>${r.best||'–'}</td><td>${r.bestOut||'–'}</td><td>${r.c26}</td><td>${r.sat}</td><td>${r.busts}</td><td>${r.skips}</td><td>${r.rolls}</td><td>${r.banked} / ${r.trades}</td><td>${r.combos}</td></tr>`).join('')}</tbody>
     </table></div>
     <p class="note">Checkout % counts every dart thrown while a one-dart finish was on (40 or less and even, or 50). Busts count as 0 for the average; skipped turns don't count. 26s include 26 by subtraction. Stats always use the darts you really threw, also when you took a random result.</p>
     ${devPanel(games, list.map(r=>r.id))}
+    ${waysPanel(games, list.map(r=>r.id))}
     ${playerPanel(games, list.map(r=>r.id))}`
     :`<section class="panel"><p class="note">${finished().length?'No finished games in this period. Pick a longer one.':'Stats appear after your first finished game.'}</p></section>`}
     <section class="panel">
@@ -1478,7 +1536,7 @@ const csvCell=v=>{ const s=String(v??''); return /[;"\r\n]/.test(s)?'"'+s.replac
 const yn=b=>b?'yes':'';
 function buildCSV(games, onlyId){
   const rows=[['date','time','game','player','players','timmy','round','phase','dart1','dart2','dart3','score','left_before','left_after',
-    'bust','checkout','counts_as_26','by_subtraction','skipped','random_result','own_dart1','own_dart2','own_dart3','banked_26','traded_26','points_to_giver','game_winner']];
+    'bust','checkout','counts_as_26','by_subtraction','skipped','random_result','own_dart1','own_dart2','own_dart3','banked_26','traded_26','points_to_giver','combo_bonus','finish_123','game_winner']];
   games.slice().sort((a,b)=>a.created-b.created).forEach(g=>{
     if(onlyId && !g.players.includes(onlyId)) return;
     const st=replay(g), time=new Date(g.created).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
@@ -1486,7 +1544,7 @@ function buildCSV(games, onlyId){
       if(onlyId && t.p!==onlyId) return;
       const d=t.d||[], o=t.rnd?(t.o||[]):[];
       rows.push([g.day,time,g.id,nm(t.p),g.players.map(nm).join(', '),timmyLabel(g),rd.r,ph,d[0]||'',d[1]||'',d[2]||'',
-        t.skip?'':t.score,t.before,t.after,yn(t.bust),yn(t.out),yn(t.c26),yn(t.sub),yn(t.skip),yn(t.rnd),o[0]||'',o[1]||'',o[2]||'',yn(t.bank),t.trade?(t.tradeFrom==='own'?'own':nm(t.tradeFrom)):'',t.gift&&t.gift.pts?t.gift.pts:'',
+        t.skip?'':t.score,t.before,t.after,yn(t.bust),yn(t.out),yn(t.c26),yn(t.sub),yn(t.skip),yn(t.rnd),o[0]||'',o[1]||'',o[2]||'',yn(t.bank),t.trade?(t.tradeFrom==='own'?'own':nm(t.tradeFrom)):'',t.gift&&t.gift.pts?t.gift.pts:'',t.bonus||'',yn(t.f123),
         g.winner==='timmy'?'Timmy':nm(g.winner)]);
     }); });
   });
@@ -1586,6 +1644,9 @@ const BADGES=[
   {k:'streak26', name:'26 Streak', desc:'Three 26s in a row in one game.'},
   {k:'subtractor', name:'Subtractor', desc:'Score a 26 by subtraction.'},
   {k:'lucky', name:'Lucky Roll', desc:'Take a random result that beats your own darts by 40 or more.'},
+  {k:'onetwothree', name:'1-2-3', desc:'Win with the 123 finish: 1, 2, 3 from 123 in the last round.'},
+  {k:'mindreader', name:'Mind Reader', desc:"Hit Timmy's combo for the 50 bonus."},
+  {k:'collector', name:'26 Collector', desc:'Score a 26 in 10 different ways.'},
   {k:'regular', name:'Regular', desc:'Play 25 games.'},
   {k:'veteran', name:'Veteran', desc:'Play 100 games.'},
   {k:'buster', name:'Bust Master', desc:'Bust 3 times in one game.', shame:true},
@@ -1606,7 +1667,8 @@ function gameBadges(g, st){
     if(win && st.mad) b.add('madness');
     if(win && st.r>st.L) b.add('overtime');
     if(win && st.P[id].a.sat>=3) b.add('comeback');
-    if(win && last && last.out){ const fin=last.d[last.d.length-1];
+    if(win && last && last.out && last.f123) b.add('onetwothree');
+    else if(win && last && last.out){ const fin=last.d[last.d.length-1];
       if(fin==='D1') b.add('madhouse'); if(fin==='D25') b.add('bullfinish');
       if(last.score>=100) b.add('highfinish'); if(last.score===170) b.add('bigfish'); }
     let streak=0, d1=0;
@@ -1617,6 +1679,7 @@ function gameBadges(g, st){
       const nums={}; od.forEach(c=>{ if(c!=='M' && !c.endsWith('25')) (nums[c.slice(1)]=nums[c.slice(1)]||new Set()).add(c[0]); });
       if(Object.values(nums).some(s=>s.size===3)) b.add('shanghai');
       if(t.sub) b.add('subtractor');
+      if(t.bonus) b.add('mindreader');
       if(t.rnd && !t.bust && t.score-os>=40) b.add('lucky');
       if(!t.skip){ streak = (t.c26 && !t.trade) ? streak+1 : 0; if(streak>=3) b.add('streak26'); }
       let r=t.before;
@@ -1631,21 +1694,74 @@ function gameBadges(g, st){
   });
   return out;
 }
-// All-time badge book: player -> badge -> {n, first day, game id where first earned}
-function badgeBook(){
-  const book={}, played={};
+// Every achievement ever earned, oldest first: {id, k, day, gid}. Worked out again only when the games change.
+let _bev=null;
+function badgeEvents(){
+  if(_bev && _bev.games===S.games) return _bev.list;
+  const list=[], played={}, ways={};
   finished().slice().reverse().forEach(g=>{
-    const gb=gameBadges(g);
+    const st=replay(g), gb=gameBadges(g,st);
     g.players.forEach(id=>{
+      const add=k=>list.push({id, k, day:g.day, gid:g.id});
       played[id]=(played[id]||0)+1;
-      const pb=book[id]||(book[id]={});
-      const add=k=>{ const e=pb[k]||(pb[k]={n:0,first:g.day,gid:g.id}); e.n++; };
       gb[id].forEach(add);
       if(played[id]===25) add('regular');
       if(played[id]===100) add('veteran');
+      const w=ways[id]||(ways[id]=new Set()), had=w.size;
+      st.rounds.forEach(rd=>rd.turns.forEach(t=>{ if(t.p!==id) return; const x=way26(t,st); if(x) w.add(x.key); }));
+      if(had<10 && w.size>=10) add('collector');
     });
   });
+  _bev={games:S.games, list};
+  return list;
+}
+// All-time badge book: player -> badge -> {n, first day, game id where first earned}
+function badgeBook(){
+  const book={};
+  badgeEvents().forEach(ev=>{ const pb=book[ev.id]||(book[ev.id]={}); const e=pb[ev.k]||(pb[ev.k]={n:0,first:ev.day,gid:ev.gid}); e.n++; });
   return book;
+}
+// The way a turn made 26, from the darts really thrown: clean (order doesn't matter) or by subtraction
+// (the first two in any order, then the one taken off). Traded 26s don't count, they weren't thrown.
+function way26(t, st){
+  const R=st.R; if(!(R.timmy && R.c26) || t.skip) return null;
+  const od=ownDarts(t); if(od.length!==3) return null;
+  const e=evalTurn(t.before, od, {sub26:!!R.sub26});
+  if(!e.clean26) return null;
+  const byVal=(a,b)=>dv(b)-dv(a) || (a<b?-1:a>b?1:0);
+  if(e.sub){ const [a,b]=[od[0],od[1]].sort(byVal); return {key:'s:'+a+','+b+','+od[2], sub:true, label:`${dartText(a)} + ${dartText(b)} − ${dartText(od[2])}`}; }
+  const d=od.slice().sort(byVal);
+  return {key:'c:'+d.join(','), sub:false, label:d.map(dartText).join(' · ')};
+}
+// 26s by way and by player for a set of games.
+function ways26(games){
+  const ways={}, per={};
+  games.forEach(g=>{ const st=replay(g);
+    st.rounds.forEach(rd=>rd.turns.forEach(t=>{ const w=way26(t,st); if(!w) return;
+      const x=ways[w.key]||(ways[w.key]={...w, n:0, by:{}}); x.n++; x.by[t.p]=(x.by[t.p]||0)+1;
+      const q=per[t.p]||(per[t.p]={id:t.p, n:0, clean:0, sub:0, ways:{}}); q.n++; q[w.sub?'sub':'clean']++; q.ways[w.key]=(q.ways[w.key]||0)+1;
+    }));
+  });
+  Object.values(per).forEach(q=>{ q.distinct=Object.keys(q.ways).length;
+    const top=Object.entries(q.ways).sort((a,b)=>b[1]-a[1] || ways[a[0]].label.localeCompare(ways[b[0]].label))[0];
+    q.fav=top?{label:ways[top[0]].label, sub:ways[top[0]].sub, n:top[1]}:null; });
+  return {ways:Object.values(ways).sort((a,b)=>b.n-a.n || a.label.localeCompare(b.label)), per};
+}
+function waysPanel(games, ids){
+  const W=ways26(games); if(!W.ways.length) return '';
+  const f=S.w26||'all', rows=W.ways.filter(w=>f==='all' || (f==='sub')===w.sub);
+  const cols=ids.filter(id=>W.per[id]);
+  return `<section class="panel">
+    <div class="pp-head">
+      <h2>Ways to 26</h2>
+      <span class="seg" role="group" aria-label="Kind of 26">${[['all','All'],['clean','Clean'],['sub','By subtraction']].map(([v,l])=>`<button data-act="w26" data-v="${v}" aria-pressed="${f===v}">${l}</button>`).join('')}</span>
+    </div>
+    ${rows.length?`<div class="tablewrap flat"><table>
+      <thead><tr><th>#</th><th>Way</th><th>Kind</th><th>Total</th>${cols.map(id=>`<th>${esc(nm(id))}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map((w,i)=>`<tr><td>${i+1}</td><td>${esc(w.label)}</td><td>${w.sub?'Subtraction':'Clean'}</td><td>${w.n}</td>${cols.map(id=>`<td>${w.by[id]||'–'}</td>`).join('')}</tr>`).join('')}</tbody>
+    </table></div>`:'<p class="note">No 26s of this kind in these games.</p>'}
+    <p class="note">Clean 26s count the same however the darts were ordered (20 · 5 · 1 is 1 · 5 · 20). For a 26 by subtraction the first two darts can be in any order, the third is the one taken off. Darts really thrown only, so traded 26s don't count.</p>
+  </section>`;
 }
 // Rating (Elo): the winner beats everyone else in the game, Timmy included when he plays.
 function ratings(){
@@ -1661,13 +1777,16 @@ function ratings(){
   });
   return Object.keys(R).map(id=>({id, r:R[id], last:last[id], n:n[id]})).sort((a,b)=>b.r-a.r);
 }
+// A month's table. The month goes to the most achievements earned in it (shame badges don't count).
 function monthTable(month){
-  const games=finished().filter(g=>g.day.slice(0,7)===month), rows={};
+  const games=finished().filter(g=>g.day.slice(0,7)===month), rows={}, ach={};
+  badgeEvents().forEach(ev=>{ if(ev.day.slice(0,7)===month && !badgeOf(ev.k).shame) ach[ev.id]=(ach[ev.id]||0)+1; });
   games.forEach(g=>{ const st=replay(g), parts=g.players.slice(); if(rulesOf(g).timmy) parts.push('timmy');
-    parts.forEach(id=>{ const r=rows[id]||(rows[id]={id,games:0,wins:0,points:0,darts:0}); r.games++; if(g.winner===id) r.wins++;
+    parts.forEach(id=>{ const r=rows[id]||(rows[id]={id,games:0,wins:0,points:0,darts:0,ach:ach[id]||0}); r.games++; if(g.winner===id) r.wins++;
       if(id!=='timmy'){ const a=st.P[id].a; r.points+=a.points; r.darts+=a.darts; } }); });
   const avg=r=>r.darts?r.points/r.darts*3:0;
-  return {games, list:Object.values(rows).sort((a,b)=>b.wins-a.wins || (b.wins/b.games)-(a.wins/a.games) || avg(b)-avg(a))};
+  const list=Object.values(rows).sort((a,b)=>b.ach-a.ach || b.wins-a.wins || (b.wins/b.games)-(a.wins/a.games) || avg(b)-avg(a));
+  return {games, list, champ:list.find(r=>r.id!=='timmy' && r.ach>0)||null};
 }
 const monthLabel=m=>new Date(m+'-15T12:00:00').toLocaleDateString('en-GB',{month:'long',year:'numeric'});
 function badgeChips(pb){
@@ -1680,10 +1799,12 @@ function rankingHTML(){
   if(!S.month || !months.includes(S.month)) S.month=cm;
   const i=months.indexOf(S.month), older=months[i-1], newer=months[i+1];
   const mt=monthTable(S.month), isCur=S.month===cm;
-  const top=mt.list[0], champ=top && top.wins ? top : null;
+  const champ=mt.champ;
   const avg=r=>r.darts?(r.points/r.darts*3).toFixed(1):'–';
   const el=ratings(), book=badgeBook();
-  const past=months.filter(m=>m<cm).reverse().map(m=>{ const t=monthTable(m).list[0]; return {m, t:t&&t.wins?t:null}; });
+  const past=months.filter(m=>m<cm).reverse().map(m=>({m, t:monthTable(m).champ}));
+  const lb=Object.values(ways26(finished()).per).sort((a,b)=>b.n-a.n || b.distinct-a.distinct || a.sub-b.sub);
+  const plural=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
   return `<div class="ranking">
     <section class="panel">
       <div class="pp-head">
@@ -1693,12 +1814,12 @@ function rankingHTML(){
           <button class="iconbtn" data-act="month" data-v="${newer||''}" aria-label="Later month" ${newer?'':'disabled'}>›</button>
         </div>
       </div>
-      ${champ?`<div class="champ"><span class="eyebrow">${isCur?'Leading this month':'Champion'}</span><b>${esc(nm(champ.id))}</b><span>${champ.wins} win${champ.wins>1?'s':''} in ${champ.games} game${champ.games>1?'s':''}</span></div>`
-        :`<p class="note">${isCur?'No wins yet this month.':'No games this month.'}</p>`}
+      ${champ?`<div class="champ"><span class="eyebrow">${isCur?'Leading this month':'Champion'}</span><b>${esc(nm(champ.id))}</b><span>${plural(champ.ach,'achievement')} · ${plural(champ.wins,'win')} in ${plural(champ.games,'game')}</span></div>`
+        :`<p class="note">${isCur?'No achievements yet this month.':mt.games.length?'Nobody earned an achievement this month.':'No games this month.'}</p>`}
       ${mt.list.length?`<div class="tablewrap flat"><table>
-        <thead><tr><th>#</th><th>Player</th><th>Games</th><th>Wins</th><th>Win %</th><th>3-dart avg</th></tr></thead>
-        <tbody>${mt.list.map((r,j)=>`<tr${r.id==='timmy'?' class="timmyrow"':''}><td>${j+1}</td><td>${esc(nm(r.id))}</td><td>${r.games}</td><td>${r.wins}</td><td>${pct(r.wins,r.games)}</td><td>${r.id==='timmy'?'–':avg(r)}</td></tr>`).join('')}</tbody>
-      </table></div><p class="note">Most wins takes the month; ties go to the better win % and then the better average. Timmy takes part too.</p>`:''}
+        <thead><tr><th>#</th><th>Player</th><th>Achievements</th><th>Games</th><th>Wins</th><th>Win %</th><th>3-dart avg</th></tr></thead>
+        <tbody>${mt.list.map((r,j)=>`<tr${r.id==='timmy'?' class="timmyrow"':''}><td>${j+1}</td><td>${esc(nm(r.id))}</td><td>${r.id==='timmy'?'–':r.ach}</td><td>${r.games}</td><td>${r.wins}</td><td>${pct(r.wins,r.games)}</td><td>${r.id==='timmy'?'–':avg(r)}</td></tr>`).join('')}</tbody>
+      </table></div><p class="note">Most achievements earned this month takes it: every achievement counts each time it's earned, shame badges don't count. Ties go to more wins, then the better win % and the better average.</p>`:''}
     </section>
     <section class="panel">
       <h2>Rating</h2>
@@ -1712,8 +1833,18 @@ function rankingHTML(){
     </section>
     <section class="panel">
       <h2>Hall of champions</h2>
-      ${past.length?`<ul class="games">${past.map(x=>`<li><span>${monthLabel(x.m)}</span><b>${x.t?esc(nm(x.t.id))+` <span class="note">${x.t.wins} wins</span>`:'<span class="note">No winner</span>'}</b></li>`).join('')}</ul>`
+      ${past.length?`<ul class="games">${past.map(x=>`<li><span>${monthLabel(x.m)}</span><b>${x.t?esc(nm(x.t.id))+` <span class="note">${plural(x.t.ach,'achievement')}</span>`:'<span class="note">No champion</span>'}</b></li>`).join('')}</ul>`
         :'<p class="note">The first champion is crowned when this month ends.</p>'}
+      <p class="note">Each month goes to whoever earned the most achievements in it.</p>
+    </section>
+    <section class="panel">
+      <h2>26 leaderboard</h2>
+      ${lb.length?`<div class="tablewrap flat"><table>
+        <thead><tr><th>#</th><th>Player</th><th>26s</th><th>Clean</th><th>Subtraction</th><th>Ways</th><th>Favourite</th></tr></thead>
+        <tbody>${lb.map((q,j)=>`<tr><td>${j+1}</td><td>${esc(nm(q.id))}</td><td>${q.n}</td><td>${q.clean}</td><td>${q.sub}</td><td>${q.distinct}</td><td>${q.fav?esc(q.fav.label)+` <span class="note">${q.fav.n}×</span>`:'–'}</td></tr>`).join('')}</tbody>
+      </table></div>
+      <p class="note">All time. Most 26s first, then the most different ways. Every way and who threw it is under Stats.</p>`
+      :'<p class="note">The leaderboard starts with the first 26.</p>'}
     </section>
     <section class="panel span2">
       <h2>Achievements</h2>
@@ -1821,8 +1952,9 @@ function newGame(players){
   const c=cfg(), R=clone(c.rules);
   const g={id:uid(), created:Date.now(), day:today(), t:level().t, start:c.start, players:players.slice(), turns:[], status:'active', rules:R};
   if(R.timmy && (R.madness || R.freaky)) g.form=drawForm();      // this game's form, hot or cold
-  if(R.timmy && R.madness){ g.tt=[]; ensureThrows(g); }
-  else if(R.timmy && R.freaky) g.tt=rollTimmy(c.start, Math.random, tiltedPer(g.form));
+  if(R.timmy && R.madness) g.tt=[];
+  else if(R.timmy && R.freaky) g.tt=rollTimmy(c.start, Math.random, g.form);
+  ensureRolls(g);                                                  // Madness: his first throw; combo: round 1's numbers
   const hs=headStarts(players); if(Object.keys(hs).length){ g.starts={}; Object.entries(hs).forEach(([id,v])=>g.starts[id]=c.start-v); }       // Freaky Timmy's throws are fixed now, revealed round by round
   S.pending=[]; S.rolled=null; S.trade=false; S.mod='S'; S.resultId=null; S.askEnd=false; S.showLog=false;
   Store.put('games',g.id,g); keepAwake();
@@ -1842,14 +1974,17 @@ const FX_SAMPLES=[
   {title:'Bust!', sub:'Back to 32', mood:'red'},
   {title:'Madhouse!', sub:'Won on D1', mood:'gold', confetti:true, ms:3200},
   {title:'Stellrunde', sub:'Everyone throws', mood:'blue'},
+  {title:'Mind reader!', sub:"Anna hits Timmy's combo: −50", mood:'gold', confetti:true},
+  {title:'One, two, three!', sub:'Anna wins from 123', mood:'gold', confetti:true, ms:3200},
 ];
 function turnMoment(before, after, turn){
   if(turn.skip || turn.ev) return [];
   const R=after.R, p=before.P[turn.p], who=nm(turn.p), out=[];
-  const e=evalTurn(p.rem, turn.d, after.evR), d=turn.d, sum=dsum(d);
+  const e=evalTurn(p.rem, turn.d, before.evR), d=turn.d, sum=dsum(d);
   const fin=d[d.length-1], tr=after.rounds.flatMap(r=>r.turns).filter(t=>t.p===turn.p).slice(-1)[0]||{};
   if(after.done && after.winner===turn.p){
-    if(fin==='D1') out.push({title:'Madhouse!', sub:`${who} wins on D1`, mood:'gold', confetti:true, ms:3200});
+    if(e.f123) out.push({title:'One, two, three!', sub:`${who} wins from 123`, mood:'gold', confetti:true, ms:3400});
+    else if(fin==='D1') out.push({title:'Madhouse!', sub:`${who} wins on D1`, mood:'gold', confetti:true, ms:3200});
     else if(e.score===170) out.push({title:'Big fish!', sub:`${who} checks out 170`, mood:'gold', confetti:true, ms:3400});
     else if(fin==='D25') out.push({title:'Bullseye finish!', sub:`${who} checks out ${e.score}`, mood:'gold', confetti:true, ms:3200});
     else if(e.score>=100) out.push({title:'High finish!', sub:`${who} checks out ${e.score}`, mood:'gold', confetti:true, ms:3200});
@@ -1870,6 +2005,7 @@ function turnMoment(before, after, turn){
     out.push({title:'Three in a bed!', sub:`${who}: ${d.map(dartText).join(' · ')}`, mood:'gold', confetti:true});
   else if(e.score>=100) out.push({title:e.score>=140?`Ton ${e.score-100}!`:'Ton!', sub:`${who} scores ${e.score}`, mood:'gold', confetti:e.score>=140});
   else if(d.length===3 && d.every(c=>c==='M')) out.push({title:'Triple miss', sub:`${who} hits nothing`, mood:'sad'});
+  if(e.bonus) out.push({title:'Mind reader!', sub:`${who} hits Timmy's combo: −${e.bonus}`, mood:'gold', confetti:true, ms:2800});
   return out;
 }
 function roundMoment(before, after){
@@ -1915,7 +2051,7 @@ function fxConfetti(cv){
 
 function commit(g, turn){
   const st1=replay(g);
-  const g2=clone(g); g2.turns=(g2.turns||[]); g2.turns.push(turn); ensureThrows(g2);
+  const g2=clone(g); g2.turns=(g2.turns||[]); g2.turns.push(turn); ensureRolls(g2);
   const st2=replay(g2);
   if(st2.done){ g2.status='done'; g2.winner=st2.winner; g2.ended=Date.now(); S.resultId=g2.id; }
   S.pending=[]; S.rolled=null; S.trade=false; S.mod='S';
@@ -1936,6 +2072,7 @@ const A={
   dart(code){ addDart(code); },
   devMetric(v){ S.devMetric=v; render(); },
   devBy(v){ S.devBy=v; render(); },
+  w26(v){ S.w26=v; render(); },
   devToggle(id){ S.devHidden={...S.devHidden, [id]:!S.devHidden[id]}; render(); },
   giveFrom(id){ S.giveFrom = S.giveFrom===id ? null : id; render(); },
   give(v){ const [a,b]=v.split(':'); S.giveFrom=null; bankEvent({ev:'give', p:a, to:b}); },

@@ -7,11 +7,11 @@ A tablet scorer for our lunch-break 301 against **Timmy**, the extra player who 
 ## What it does
 
 - 301 (or 501), double out, entered by tapping a dartboard (or a keypad)
-- Timmy with his house rules: sitting out when you're not below him, free rounds, the Stellrunde, clean 26s, 26 by subtraction, banking, trading, giving and vaulting 26s, the Stellrunde random result, skipping a turn
-- Freaky Friday Timmy and Super Madness Timmy, each with a hot or cold form per game
+- Timmy with his house rules: sitting out when you're not below him, free rounds, the Stellrunde, clean 26s, 26 by subtraction, banking, trading, giving and vaulting 26s, the 123 finish (1, 2, 3 from 123 in the last round), Timmy's combo (three numbers per round, hit them in order for 50 more off), the Stellrunde random result, skipping a turn
+- Freaky Friday Timmy and Super Madness Timmy, each with a hot or cold form per game and big swings from round to round
 - Every rule can be switched on or off; "Vanilla 301" turns Timmy off
-- Checkout and 26 tips, handicaps, achievements, monthly champion, rating
-- Stats per player with a dartboard heatmap and CSV export
+- Checkout and 26 tips, handicaps, achievements, monthly champion (most achievements), rating
+- Stats per player with a dartboard heatmap and CSV export, every way to 26 (clean and by subtraction) per player, and a 26 leaderboard
 - Backup export and import as a JSON file
 
 ## Where the data lives
