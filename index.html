@@ -442,14 +442,16 @@ const dsum=d=>(d||[]).reduce((a,c)=>a+dv(c),0);
 
 // House rules a game is played with. New games copy the switches from the Rules tab;
 // games saved before the switches existed play with LEGACY_RULES.
-const DEFAULT_RULES={timmy:true, freaky:false, madness:false, trade26:true, give26:true, vault26:true, sitOut:true, free12:true, stell:true, lastFree:true, c26:true, sub26:true, f123:true, roll:true, combo:true, skip:true};
-const LEGACY_RULES=Object.assign({}, DEFAULT_RULES, {sub26:false, trade26:false, give26:false, vault26:false, f123:false, combo:false});
+const DEFAULT_RULES={timmy:true, freaky:false, madness:false, trade26:true, give26:true, vault26:true, sitOut:true, free12:true, stell:true, lastFree:true, c26:true, sub26:true, f123:true, roll:true, combo:true, comboGame:true, skip:true};
+const LEGACY_RULES=Object.assign({}, DEFAULT_RULES, {sub26:false, trade26:false, give26:false, vault26:false, f123:false, combo:false, comboGame:false});
 const COMBO_BONUS=50;
+// R.comboGame: one combo for the whole game, hit in any order. Games from before that have a new combo each round, hit in order.
+const comboTxt=(c,any)=> any ? c.slice().sort((a,b)=>a-b).join(' · ') : c.join(' → ');
 const dartNum=c=> c && c!=='M' ? +c.slice(1) : 0;
 const rulesOf=g=>Object.assign({}, LEGACY_RULES, (g&&g.rules)||{});
 
 // One turn, from `rem`, with the darts thrown so far. R.sub26 switches on 26 by subtraction,
-// R.f123 the 123 finish (last round: 1, 2, 3 from 123 wins), R.combo Timmy's secret numbers while nobody has hit them this round.
+// R.f123 the 123 finish (last round: 1, 2, 3 from 123 wins), R.combo Timmy's secret numbers while nobody has hit them this round (R.comboAny: in any order).
 function evalTurn(rem, darts, R){
   R=R||{};
   let r=rem, score=0, bust=false, out=false, att=0, used=0, sub=false, f123=false, combo=false, bonus=0;
@@ -467,8 +469,8 @@ function evalTurn(rem, darts, R){
   const nums=darts.map(dartNum), three=darts.length===3 && used===3;
   // 123 finish: from exactly 123 in the last round, the 1, the 2 and the 3 in that order (any ring) check out.
   if(R.f123 && rem===123 && three && !bust && !out && nums[0]===1 && nums[1]===2 && nums[2]===3){ r=0; score=rem; out=true; f123=true; }
-  // Timmy's combo: his three numbers in his order (any ring) take 50 more off; with less than 52 left, down to 2.
-  if(R.combo && three && !bust && !out && R.combo.every((n,i)=>nums[i]===n)){ combo=true; const b=Math.min(COMBO_BONUS, r-2); if(b>0){ r-=b; score+=b; bonus=b; } }
+  // Timmy's combo: his three numbers (any ring; in his order, or in any order with R.comboAny) take 50 more off; with less than 52 left, down to 2.
+  if(R.combo && three && !bust && !out && (R.comboAny ? R.combo.every(n=>nums.includes(n)) : R.combo.every((n,i)=>nums[i]===n))){ combo=true; const b=Math.min(COMBO_BONUS, r-2); if(b>0){ r-=b; score+=b; bonus=b; } }
   const clean26 = sub || (!bust && !out && darts.length===3 && raw===26 && darts[2]!=='M');
   return {rem:r, score, sum:sub?26:raw, raw, bust, out, att, used, clean26, sub, f123, combo, bonus, ended: bust || out || darts.length>=3};
 }
@@ -477,9 +479,10 @@ function evalTurn(rem, darts, R){
 function replay(g){
   const R=rulesOf(g), S0=g.start||301, T=Math.max(1,g.t|0), ids=g.players.slice();
   const sub26 = !!(R.timmy && R.c26 && R.sub26);
-  const comboOf = n => R.timmy && R.combo ? ((g.combo||[])[n-1]||null) : null;   // Timmy's three numbers for round n
+  const oneCombo = !!R.comboGame;                       // one combo for the whole game, any order
+  const comboOf = n => R.timmy && R.combo ? ((g.combo||[])[oneCombo?0:n-1]||null) : null;   // Timmy's three numbers for round n
   // Turn rules for the round being played. The combo is in play until someone hits it: one hit per round.
-  const evNow = () => ({sub26, f123: !!(R.timmy && R.f123 && r>=L), combo: cur && !cur.comboBy ? comboOf(r) : null});
+  const evNow = () => ({sub26, f123: !!(R.timmy && R.f123 && r>=L), combo: cur && !cur.comboBy ? comboOf(r) : null, comboAny:oneCombo});
   const mad = R.timmy && R.madness;                    // Super Madness: each throw is rolled when his round starts
   const tt = R.timmy && (R.freaky || mad) ? (g.tt||[]) : null;   // Freaky Friday: Timmy's darts, rolled when the game starts
   const throwOf = n => tt ? dsum(tt[n-1]) : T;
@@ -499,7 +502,7 @@ function replay(g){
   let cur=null;
 
   function beginRound(){                                 // rounds 1..L: Timmy throws first
-    if(mad && !tt[r-1]){ needThrow=true; queue=[]; cur={r, turns:[], sat:[], timmy:Math.max(0,timmy), tthrow:null, tdarts:null, combo:comboOf(r)}; return; }
+    if(mad && !tt[r-1]){ needThrow=true; queue=[]; cur={r, turns:[], sat:[], timmy:Math.max(0,timmy), tthrow:null, tdarts:null, combo:comboOf(r), any:oneCombo}; return; }
     const th = R.timmy ? throwOf(r) : null;
     if(R.timmy) timmy-=th;
     if(mad && timmy<=0 && L===Infinity) L=r;             // only now is his last round known
@@ -510,21 +513,22 @@ function replay(g){
       if(!p.play) p.a.sat++;
     });
     queue=ids.filter(id=>P[id].play);
-    cur={r, turns:[], sat:ids.filter(id=>!P[id].play), timmy:R.timmy?Math.max(0,timmy):null, tthrow:th, tdarts:tt?(tt[r-1]||null):null, combo:comboOf(r)};
+    cur={r, turns:[], sat:ids.filter(id=>!P[id].play), timmy:R.timmy?Math.max(0,timmy):null, tthrow:th, tdarts:tt?(tt[r-1]||null):null, combo:comboOf(r), any:oneCombo};
     if(!queue.length) endRound();                        // nobody throws: only Timmy plays this round
   }
-  // Timmy's combo is secret until someone hits it; a combo nobody hit is revealed when the round is over.
-  const revealCombo=()=>{ if(cur && cur.combo) cur.revealed=true; };
+  // Timmy's combo is secret until someone hits it. A combo nobody hit is revealed when the round is over,
+  // or, with one combo for the whole game, only when the game is over.
+  const revealCombo=end=>{ if(cur && cur.combo && (end || !oneCombo)) cur.revealed=true; };
   function endRound(){
     revealCombo();
     rounds.push(cur);
     if(r>=L){                                            // Timmy is through: only 26s get another round
       const next=ids.filter(id=>P[id].played===r && P[id].last26);
       ids.forEach(id=>{ P[id].play=next.includes(id); if(!P[id].play) P[id].out=true; });
-      if(!next.length){ done=true; winner='timmy'; queue=[]; return; }
+      if(!next.length){ revealCombo(true); done=true; winner='timmy'; queue=[]; return; }
       r++;
       queue=next.slice();
-      cur={r, turns:[], sat:[], timmy:null, tthrow:null, tdarts:null, combo:comboOf(r)};
+      cur={r, turns:[], sat:[], timmy:null, tthrow:null, tdarts:null, combo:comboOf(r), any:oneCombo};
     } else { r++; beginRound(); }
   }
   beginRound();
@@ -590,10 +594,10 @@ function replay(g){
     cur.turns.push({p:t.p, d:t.d, skip:!!t.skip, score:e.score, bust:e.bust, out:e.out, c26:p.last26, sub:e.sub, beat:p.lastBeat,
       rnd:!!t.o, own:t.o?(s.bust?'bust':s.score):null, o:t.o||null, before, after:e.rem, trade:traded, tradeFrom:traded?(from||'own'):null, gift, bank:banked, bonus:e.bonus||0, combo:!!e.combo, f123:e.f123});
     queue.shift();
-    if(e.out){ done=true; winner=t.p; revealCombo(); rounds.push(cur); continue; }   // later entries can only be vault moves
+    if(e.out){ done=true; winner=t.p; revealCombo(true); rounds.push(cur); continue; }   // later entries can only be vault moves
     if(!queue.length) endRound();
   }
-  const needCombo = !!(R.timmy && R.combo && !done && (g.combo||[]).length<r);
+  const needCombo = !!(R.timmy && R.combo && !done && (g.combo||[]).length<(oneCombo?1:r));
   return {R,evR:evNow(),S0,T,tt,mad,needThrow,needCombo,L,stell,free,ids,P,r,timmy:Math.max(0,timmy),done,winner,queue,rounds,cur,sent};
 }
 function phaseOf(st,r){
@@ -658,7 +662,7 @@ function ensureThrows(g){
   while(st.needThrow && guard++<200){ g.tt=(g.tt||[]).concat([rollDarts(Math.random, tiltedPer(roundForm(g.form)))]); st=replay(g); }
   return g;
 }
-// Timmy's combo: three different numbers for each round, picked when the round is about to start.
+// Timmy's combo: three different numbers, picked once when the game starts (older games: one set for each round).
 function pickCombo(rand=Math.random){ const a=[]; while(a.length<3){ const n=1+Math.floor(rand()*20); if(!a.includes(n)) a.push(n); } return a; }
 function ensureCombos(g){
   const R=rulesOf(g); if(!R.timmy || !R.combo) return g;
@@ -841,7 +845,7 @@ const RULE_DEFS=[
   {k:'vault26', name:'26 vault', needs:['timmy','c26','trade26'], text:x=>`Each player has a vault that lasts from game to game. Put a banked 26 in the vault during the game or on the result screen, and take it out in a later game to use it there. Only one 26 per player can go into a vault each game (sending one to someone else's vault counts too). Banked 26s left outside the vault are lost when the game ends.`},
   {k:'f123', name:'123 finish', needs:['timmy'], text:x=>`In the last round and in overtime, if you start your turn on exactly 123, you can also win by hitting the 1, the 2 and the 3, in that order. Any ring counts (single, double or treble). Normal checkouts from 123 still work too.`},
   {k:'roll', name:'Stellrunde roll', needs:['timmy'], text:x=>`In the Stellrunde, after your darts, you can swap your result for a random one: three virtual darts that land anywhere on the board, each field as likely as its area. Totals around 30 to 40 come up most often, 180 about once in 43 million. A random result is final and can't be undone.`},
-  {k:'combo', name:"Timmy's combo", needs:['timmy'], text:x=>`At the start of every round Timmy secretly thinks of three different numbers. The first player to hit them with their three darts in that order, any ring, reveals them and gets ${COMBO_BONUS} more off their score right away. With less than ${COMBO_BONUS+2} left, they go down to 2 instead. Only one player can hit it each round: after that it's used up. If nobody hits it, Timmy reveals it when the round is over. The bonus doesn't change whether a turn counts as a 26; a bust or a checkout gets no bonus.`},
+  {k:'combo', name:"Timmy's combo", needs:['timmy'], text:x=>`When a game starts, Timmy secretly thinks of three different numbers, and they stay the same for the whole game. The first player to hit all three with their three darts, in any order and any ring, reveals them and gets ${COMBO_BONUS} more off their score right away. With less than ${COMBO_BONUS+2} left, they go down to 2 instead. Only one player can hit it each round: after that it's used up until the next round. Once it's revealed, everyone knows the numbers for the rest of the game. If nobody hits it, Timmy reveals it when the game is over. The bonus doesn't change whether a turn counts as a 26; a bust or a checkout gets no bonus.`},
   {k:'skip', name:'Skip your turn', text:x=>`Instead of throwing, you can skip your turn and your score stays where it is. Handy in the last round when you can't finish with three darts: skipping there ends your game, like a turn without a 26.`},
 ];
 const ruleName=k=>(RULE_DEFS.find(d=>d.k===k)||{}).name||k;
@@ -1091,13 +1095,16 @@ function gameHTML(g){
   }
   let comboBar='';
   if(R.timmy && R.combo && st.cur && st.cur.combo){    // secret until someone hits it; then shown with who got it
-    const c=st.cur, hit=c.comboBy ? c.turns.find(t=>t.combo) : null;
+    const c=st.cur, any=!!c.any, hit=c.comboBy ? c.turns.find(t=>t.combo) : null;
     const prev=st.rounds.slice().reverse().find(rd=>rd.combo && rd.revealed);
     const prevHit=prev ? prev.turns.find(t=>t.combo) : null;
+    const known=any && st.rounds.some(rd=>rd.comboBy);   // one combo for the game: once hit, everyone knows it
     comboBar = hit
-      ? `<div class="combo"><span class="eyebrow">Timmy's combo</span><b class="num"><i class="hit">${c.combo.join(' → ')}</i></b><span class="note">${esc(nm(hit.p))} hit it${hit.bonus?`: −${hit.bonus}`:' (already on 2, no bonus)'}. Used up for this round.</span></div>`
-      : `<div class="combo"><span class="eyebrow">Timmy's combo</span><b class="num">? → ? → ?</b><span class="note">secret: the first to hit his three numbers in order gets ${COMBO_BONUS} more off</span></div>`;
-    if(prev && prev.r===st.r-1) comboBar+=`<p class="legend">Round ${prev.r}: Timmy's combo was <b class="sisal">${prev.combo.join(' → ')}</b>. ${prevHit ? `${esc(nm(prevHit.p))} hit it${prevHit.bonus?`: −${prevHit.bonus}`:''}.` : 'Nobody hit it.'}</p>`;
+      ? `<div class="combo"><span class="eyebrow">Timmy's combo</span><b class="num"><i class="hit">${comboTxt(c.combo,any)}</i></b><span class="note">${esc(nm(hit.p))} hit it${hit.bonus?`: −${hit.bonus}`:' (already on 2, no bonus)'}. Used up for this round.</span></div>`
+      : known
+      ? `<div class="combo"><span class="eyebrow">Timmy's combo</span><b class="num">${comboTxt(c.combo,any)}</b><span class="note">revealed, the same all game: the first to hit all three this round, any order, gets ${COMBO_BONUS} more off</span></div>`
+      : `<div class="combo"><span class="eyebrow">Timmy's combo</span><b class="num">${any?'? · ? · ?':'? → ? → ?'}</b><span class="note">secret${any?', the same all game':''}: the first to hit his three numbers ${any?'in any order':'in order'} gets ${COMBO_BONUS} more off</span></div>`;
+    if(prev && prev.r===st.r-1) comboBar+=`<p class="legend">Round ${prev.r}: Timmy's combo was <b class="sisal">${comboTxt(prev.combo,prev.any)}</b>. ${prevHit ? `${esc(nm(prevHit.p))} hit it${prevHit.bonus?`: −${prevHit.bonus}`:''}.` : 'Nobody hit it.'}</p>`;
   }
 
   // hint for the player throwing
@@ -1208,7 +1215,7 @@ function gameHTML(g){
           ${(rd.events||[]).length?`<span class="note sisal">${rd.events.map(evText).join('. ')}.</span>`:''}
           ${rd.sat.length?`<span class="note">Sat out: ${rd.sat.map(id=>esc(nm(id))).join(', ')}</span>`:''}
           ${rd.timmy!==null?`<span class="note">Timmy threw ${rd.tthrow}, down to ${rd.timmy}</span>`:''}
-          ${rd.combo&&rd.revealed?`<span class="note">Timmy's combo: ${rd.combo.join(' → ')}</span>`:''}</li>`).join(''):'<li>No finished rounds yet.</li>'}</ol>`:''}
+          ${rd.combo&&rd.revealed?`<span class="note">Timmy's combo: ${comboTxt(rd.combo,rd.any)}</span>`:''}</li>`).join(''):'<li>No finished rounds yet.</li>'}</ol>`:''}
       </section>
     </div>
     <section class="pad${S.entry==='keys'?'':' compact'}" aria-label="Score entry">
@@ -1256,7 +1263,11 @@ function resultHTML(g){
     const td=lv.today;
     detail=`${st.r>st.L?'Nobody checked out or threw another 26 in overtime':R.c26?`Nobody checked out or threw a clean 26 in round ${st.r}`:`Nobody checked out in round ${st.r}`}. He stays at <b>${lv.t}</b>.${cfg().dayRule&&td.w===0?` If nobody beats him today, he drops to ${Math.max(1,lv.t-1)} tomorrow.`:''}`;
   }
-  { const lr=st.rounds[st.rounds.length-1]; if(lr && lr.combo && human && !lr.comboBy) detail+=` Timmy's secret combo in that round was ${lr.combo.join(' → ')}.`; }
+  { const lr=st.rounds[st.rounds.length-1];
+    if(lr && lr.combo && human){
+      if(!lr.any && !lr.comboBy) detail+=` Timmy's secret combo in that round was ${comboTxt(lr.combo)}.`;
+      else if(lr.any && !st.rounds.some(rd=>rd.comboBy)) detail+=` Nobody hit Timmy's secret combo this game: it was ${comboTxt(lr.combo,true)}.`;
+    } }
   if(st.tt){ const th=st.rounds.filter(rd=>rd.tthrow!=null).map(rd=>rd.tthrow);
     if(th.length){ const av=th.reduce((a,b)=>a+b,0)/th.length, f=g.form||BOARD.avg;
       detail+=` ${timmyName(st)} was ${f>=BOARD.avg+8?'on hot form':f<=BOARD.avg-8?'on cold form':'in normal form'}: ${av.toFixed(1)} per throw this game (long-run average ${Math.round(BOARD.avg)}), rounds from ${Math.min(...th)} to ${Math.max(...th)}.`; } }
@@ -1993,7 +2004,7 @@ function newGame(players){
   if(R.timmy && (R.madness || R.freaky)) g.form=drawForm();      // this game's form, hot or cold
   if(R.timmy && R.madness) g.tt=[];
   else if(R.timmy && R.freaky) g.tt=rollTimmy(c.start, Math.random, g.form);
-  ensureRolls(g);                                                  // Madness: his first throw; combo: round 1's numbers
+  ensureRolls(g);                                                  // Madness: his first throw; combo: his numbers for the game
   const hs=headStarts(players); if(Object.keys(hs).length){ g.starts={}; Object.entries(hs).forEach(([id,v])=>g.starts[id]=c.start-v); }       // Freaky Timmy's throws are fixed now, revealed round by round
   S.pending=[]; S.rolled=null; S.trade=false; S.mod='S'; S.resultId=null; S.askEnd=false; S.showLog=false;
   Store.put('games',g.id,g); keepAwake();
@@ -2013,7 +2024,7 @@ const FX_SAMPLES=[
   {title:'Bust!', sub:'Back to 32', mood:'red'},
   {title:'Madhouse!', sub:'Won on D1', mood:'gold', confetti:true, ms:3200},
   {title:'Stellrunde', sub:'Everyone throws', mood:'blue'},
-  {title:'Mind reader!', sub:"Anna hit Timmy's combo 7 → 19 → 3: −50", mood:'gold', confetti:true},
+  {title:'Mind reader!', sub:"Anna hit Timmy's combo 3 · 7 · 19: −50", mood:'gold', confetti:true},
   {title:'One, two, three!', sub:'Anna wins from 123', mood:'gold', confetti:true, ms:3200},
 ];
 function turnMoment(before, after, turn){
@@ -2044,7 +2055,7 @@ function turnMoment(before, after, turn){
     out.push({title:'Three in a bed!', sub:`${who}: ${d.map(dartText).join(' · ')}`, mood:'gold', confetti:true});
   else if(e.score>=100) out.push({title:e.score>=140?`Ton ${e.score-100}!`:'Ton!', sub:`${who} scores ${e.score}`, mood:'gold', confetti:e.score>=140});
   else if(d.length===3 && d.every(c=>c==='M')) out.push({title:'Triple miss', sub:`${who} hits nothing`, mood:'sad'});
-  if(e.bonus && !tr.trade) out.push({title:'Mind reader!', sub:`${who} hits Timmy's combo ${before.cur.combo.join(' → ')}: −${e.bonus}`, mood:'gold', confetti:true, ms:3000});
+  if(e.bonus && !tr.trade) out.push({title:'Mind reader!', sub:`${who} hits Timmy's combo ${comboTxt(before.cur.combo,before.cur.any)}: −${e.bonus}`, mood:'gold', confetti:true, ms:3000});
   return out;
 }
 function roundMoment(before, after){
