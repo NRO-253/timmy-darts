@@ -471,8 +471,11 @@ function evalTurn(rem, darts, R){
   if(R.f123 && rem===123 && three && !bust && !out && nums[0]===1 && nums[1]===2 && nums[2]===3){ r=0; score=rem; out=true; f123=true; }
   const clean26 = sub || (!bust && !out && darts.length===3 && raw===26 && darts[2]!=='M');
   // Timmy's combo: his three numbers (any ring; in his order, or in any order with R.comboAny) take 50 more off; with less than 52 left, down to 2.
-  // With R.comboAny it also saves a bust on the third dart: the darts don't count, the 50 (or down to 2) does. A checkout gets no bonus.
-  if(R.combo && three && !out && (!bust || R.comboAny) && (R.comboAny ? R.combo.every(n=>nums.includes(n)) : R.combo.every((n,i)=>nums[i]===n))){
+  // With R.comboAny it also saves a bust on the third dart: the darts don't count, the 50 (or down to 2) does.
+  // And combo darts that reach exactly 0 check out, double or not. A checkout gets no bonus.
+  const hitCombo = R.combo && three && (R.comboAny ? R.combo.every(n=>nums.includes(n)) : R.combo.every((n,i)=>nums[i]===n));
+  if(hitCombo && R.comboAny && bust && !sub && raw===rem){ bust=false; out=true; r=0; score=rem; combo=true; }
+  else if(hitCombo && !out && (!bust || R.comboAny)){
     combo=true; const b=Math.min(COMBO_BONUS, r-2); if(b>0){ r-=b; score+=b; bonus=b; bust=false; } }
   return {rem:r, score, sum:sub?26:raw, raw, bust, out, att, used, clean26, sub, f123, combo, bonus, ended: bust || out || darts.length>=3};
 }
@@ -848,7 +851,7 @@ const RULE_DEFS=[
   {k:'vault26', name:'26 vault', needs:['timmy','c26','trade26'], text:x=>`Each player has a vault that lasts from game to game. Put a banked 26 in the vault during the game or on the result screen, and take it out in a later game to use it there. Only one 26 per player can go into a vault each game (sending one to someone else's vault counts too). Banked 26s left outside the vault are lost when the game ends.`},
   {k:'f123', name:'123 finish', needs:['timmy'], text:x=>`In the last round and in overtime, if you start your turn on exactly 123, you can also win by hitting the 1, the 2 and the 3, in that order. Any ring counts (single, double or treble). Normal checkouts from 123 still work too.`},
   {k:'roll', name:'Stellrunde roll', needs:['timmy'], text:x=>`In the Stellrunde, after your darts, you can swap your result for a random one: three virtual darts that land anywhere on the board, each field as likely as its area. Totals around 30 to 40 come up most often, 180 about once in 43 million. A random result is final and can't be undone.`},
-  {k:'combo', name:"Timmy's combo", needs:['timmy'], text:x=>`When a game starts, Timmy secretly thinks of three different numbers, and they stay the same for the whole game. The first player to hit all three with their three darts, in any order and any ring, reveals them and gets ${COMBO_BONUS} more off their score right away. With less than ${COMBO_BONUS+2} left, they go down to 2 instead. It pays out only once per game: after the first hit it's used up for the rest of the game. If nobody hits it, Timmy reveals it when the game is over. So a player on 50 who hits it ends on 2. If the combo darts would bust, the darts don't count but the combo still does: ${COMBO_BONUS} off the score you started the turn with, never below 2. The bonus doesn't change whether a turn counts as a 26, and a checkout gets no bonus.`},
+  {k:'combo', name:"Timmy's combo", needs:['timmy'], text:x=>`When a game starts, Timmy secretly thinks of three different numbers, and they stay the same for the whole game. The first player to hit all three with their three darts, in any order and any ring, reveals them and gets ${COMBO_BONUS} more off their score right away. With less than ${COMBO_BONUS+2} left, they go down to 2 instead. It pays out only once per game: after the first hit it's used up for the rest of the game. If nobody hits it, Timmy reveals it when the game is over. So a player on 50 who hits it ends on 2. Combo darts that take you to exactly 0 win the game, even if the last one isn't a double. If the combo darts would bust, the darts don't count but the combo still does: ${COMBO_BONUS} off the score you started the turn with, never below 2. The bonus doesn't change whether a turn counts as a 26, and a checkout gets no bonus.`},
   {k:'skip', name:'Skip your turn', text:x=>`Instead of throwing, you can skip your turn and your score stays where it is. Handy in the last round when you can't finish with three darts: skipping there ends your game, like a turn without a 26.`},
 ];
 const ruleName=k=>(RULE_DEFS.find(d=>d.k===k)||{}).name||k;
@@ -1104,7 +1107,7 @@ function gameHTML(g){
     const first=any ? st.rounds.find(rd=>rd.comboBy) : null;   // one combo for the game: once hit, it's used up
     const fh=first ? first.turns.find(t=>t.combo) : null;
     comboBar = hit
-      ? `<div class="combo"><span class="eyebrow">Timmy's combo</span><b class="num"><i class="hit">${comboTxt(c.combo,any)}</i></b><span class="note">${esc(nm(hit.p))} hit it${hit.bonus?`: −${hit.bonus}`:' (already on 2, no bonus)'}. Used up for this ${any?'game':'round'}.</span></div>`
+      ? `<div class="combo"><span class="eyebrow">Timmy's combo</span><b class="num"><i class="hit">${comboTxt(c.combo,any)}</i></b><span class="note">${esc(nm(hit.p))} hit it${hit.bonus?`: −${hit.bonus}`:hit.out?' to check out':' (already on 2, no bonus)'}. Used up for this ${any?'game':'round'}.</span></div>`
       : fh
       ? `<div class="combo"><span class="eyebrow">Timmy's combo</span><b class="num"><i class="hit">${comboTxt(c.combo,any)}</i></b><span class="note">${esc(nm(fh.p))} hit it in round ${first.r}${fh.bonus?`: −${fh.bonus}`:''}. Used up for this game.</span></div>`
       : `<div class="combo"><span class="eyebrow">Timmy's combo</span><b class="num">${any?'? · ? · ?':'? → ? → ?'}</b><span class="note">secret${any?', the same all game':''}: the first to hit his three numbers ${any?'in any order':'in order'} gets ${COMBO_BONUS} more off</span></div>`;
@@ -1127,7 +1130,7 @@ function gameHTML(g){
   const rollNote = S.rolled ? `<strong class="sisal">Random result: ${e.raw}</strong><span>Three darts make ${e.raw} with a ${fmtPct(BOARD.sum[e.raw])} chance. Your own darts made ${dsum(S.rolled)}. A random result is final.</span>` : '';
   let hint='';
   if(e.bust) hint=`${rollNote}<strong class="warn">Bust.</strong><span>Score goes back to ${p.rem}. Confirm to move on.</span>${trading?tradeLine(st.r>=st.L?'you get another round':'you throw next round'):canTrade?'<span class="sisal">You can trade a banked 26 to throw on.</span>':''}`;
-  else if(e.out) hint=`${rollNote}<strong class="good">${e.f123?'123 finish: 1 · 2 · 3!':'Checkout!'}</strong><span>Confirm to finish the game.</span>`;
+  else if(e.out) hint=`${rollNote}<strong class="good">${e.f123?'123 finish: 1 · 2 · 3!':e.combo?"Checkout with Timmy's combo, no double needed!":'Checkout!'}</strong><span>Confirm to finish the game.</span>`;
   else {
     const lines=[];
     if(rollNote) lines.push(rollNote);
@@ -1215,7 +1218,7 @@ function gameHTML(g){
       <section class="log">
         <button class="toggle" data-act="log" aria-expanded="${S.showLog}">${S.showLog?'Hide':'Show'} round log (${st.rounds.length} finished)</button>
         ${S.showLog?`<ol>${rounds.length?rounds.map(rd=>`<li><b>Round ${rd.r}</b>
-          <span>${rd.turns.map(t=>`${esc(nm(t.p))} ${t.skip?'skipped':t.bust?'bust':t.score}${t.rnd?` (random, own darts ${t.own})`:''}${t.trade?(t.tradeFrom==='own'?' (traded a banked 26)':` (traded ${esc(nm(t.tradeFrom))}'s 26${t.gift&&t.gift.pts?`, ${esc(nm(t.tradeFrom))} −${t.gift.pts}`:''})`):t.sub?' (26 by subtraction)':t.c26?' (clean 26)':''}${t.bonus?` (Timmy's combo: −${t.bonus})`:t.combo?" (Timmy's combo, no bonus)":''}${t.f123?' (123 finish)':''}${R.timmy&&R.sitOut&&!t.skip&&!t.out&&!t.beat&&!t.c26&&rd.timmy?' (not below Timmy)':''}`).join(', ')||'Nobody threw'}</span>
+          <span>${rd.turns.map(t=>`${esc(nm(t.p))} ${t.skip?'skipped':t.bust?'bust':t.score}${t.rnd?` (random, own darts ${t.own})`:''}${t.trade?(t.tradeFrom==='own'?' (traded a banked 26)':` (traded ${esc(nm(t.tradeFrom))}'s 26${t.gift&&t.gift.pts?`, ${esc(nm(t.tradeFrom))} −${t.gift.pts}`:''})`):t.sub?' (26 by subtraction)':t.c26?' (clean 26)':''}${t.bonus?` (Timmy's combo: −${t.bonus})`:t.combo?(t.out?" (checked out with Timmy's combo)":" (Timmy's combo, no bonus)"):''}${t.f123?' (123 finish)':''}${R.timmy&&R.sitOut&&!t.skip&&!t.out&&!t.beat&&!t.c26&&rd.timmy?' (not below Timmy)':''}`).join(', ')||'Nobody threw'}</span>
           ${(rd.events||[]).length?`<span class="note sisal">${rd.events.map(evText).join('. ')}.</span>`:''}
           ${rd.sat.length?`<span class="note">Sat out: ${rd.sat.map(id=>esc(nm(id))).join(', ')}</span>`:''}
           ${rd.timmy!==null?`<span class="note">Timmy threw ${rd.tthrow}, down to ${rd.timmy}</span>`:''}
