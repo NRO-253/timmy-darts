@@ -7,7 +7,7 @@ A tablet scorer for our lunch-break 301 against **Timmy**, the extra player who 
 ## What it does
 
 - 301 (or 501), double out, entered by tapping a dartboard (or a keypad)
-- Timmy with his house rules: sitting out when you're not below him, free rounds, the Stellrunde, clean 26s, 26 by subtraction, banking, trading, giving and vaulting 26s, the 123 finish (1, 2, 3 from 123 in the last round), Timmy's secret combo (three numbers for the whole game: the first to hit all three in a round, in any order, reveals them and gets 50 more off), one 26 per player into a vault each game, and 26s given between any two players at any time, the Stellrunde random result, skipping a turn
+- Timmy with his house rules: sitting out when you're not below him, free rounds, the Stellrunde, clean 26s, 26 by subtraction, banking, trading, giving and vaulting 26s, the 123 finish (1, 2, 3 from 123 in the last round), Timmy's secret combo (three numbers for the whole game: the first to hit all three, in any order, reveals them and gets 50 more off, once per game), one 26 per player into a vault each game, and 26s given between any two players at any time, the Stellrunde random result, skipping a turn
 - Freaky Friday Timmy and Super Madness Timmy, each with a hot or cold form per game and big swings from round to round
 - Every rule can be switched on or off; "Vanilla 301" turns Timmy off
 - Checkout and 26 tips, handicaps, achievements, monthly champion (most achievements), rating
