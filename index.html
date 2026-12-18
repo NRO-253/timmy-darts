@@ -442,10 +442,11 @@ const dsum=d=>(d||[]).reduce((a,c)=>a+dv(c),0);
 
 // House rules a game is played with. New games copy the switches from the Rules tab;
 // games saved before the switches existed play with LEGACY_RULES.
-const DEFAULT_RULES={timmy:true, freaky:false, madness:false, trade26:true, give26:true, vault26:true, sitOut:true, free12:true, stell:true, lastFree:true, c26:true, sub26:true, f123:true, roll:true, combo:true, comboGame:true, comboWin:true, skip:true};
-const LEGACY_RULES=Object.assign({}, DEFAULT_RULES, {sub26:false, trade26:false, give26:false, vault26:false, f123:false, combo:false, comboGame:false, comboWin:false});
+const DEFAULT_RULES={timmy:true, freaky:false, madness:false, trade26:true, give26:true, vault26:true, sitOut:true, free12:true, stell:true, lastFree:true, c26:true, sub26:true, f123:true, roll:true, combo:true, comboGame:true, comboWin:true, comboWinGame:true, skip:true};
+const LEGACY_RULES=Object.assign({}, DEFAULT_RULES, {sub26:false, trade26:false, give26:false, vault26:false, f123:false, combo:false, comboGame:false, comboWin:false, comboWinGame:false});
 const COMBO_BONUS=50;
-// R.comboWin (new games): a new combo every round, hit in any order, and a hit wins the game on the spot.
+// R.comboWin: a hit (any order) wins the game on the spot. With R.comboWinGame (new games) it is one combo for the whole game,
+// and who came closest is shown when the game is over; without (games from 18 Dec 2026) a new combo every round, shown each round.
 // R.comboGame (games before that): one combo for the whole game, hit in any order, worth 50 more off.
 // Games older still have a new combo each round, hit in order, worth 50 more off.
 const comboTxt=(c,any)=> any ? c.slice().sort((a,b)=>a-b).join(' · ') : c.join(' → ');
@@ -503,8 +504,8 @@ function evalTurn(rem, darts, R){
 function replay(g){
   const R=rulesOf(g), S0=g.start||301, T=Math.max(1,g.t|0), ids=g.players.slice();
   const sub26 = !!(R.timmy && R.c26 && R.sub26);
-  const comboWin = !!R.comboWin;                        // a new combo every round, any order, a hit wins the game
-  const oneCombo = !!R.comboGame && !comboWin;          // (games before that) one combo for the whole game, any order
+  const comboWin = !!R.comboWin;                        // a hit wins the game, any order
+  const oneCombo = !!R.comboGame && (!comboWin || !!R.comboWinGame);   // one combo for the whole game, any order
   const anyOrder = comboWin || oneCombo;
   const comboMeta = {any:anyOrder, game:oneCombo, win:comboWin};
   const comboOf = n => R.timmy && R.combo ? ((g.combo||[])[oneCombo?0:n-1]||null) : null;   // Timmy's three numbers for round n
@@ -546,16 +547,18 @@ function replay(g){
   }
   // Timmy's combo is secret until someone hits it. A combo nobody hit is revealed when the round is over,
   // or, with one combo for the whole game, only when the game is over.
-  // With a new combo every round that wins the game, the round also shows who came closest (ties all shown).
+  // When the combo wins the game, its reveal also shows who came closest (ties all shown):
+  // over the whole game with one combo per game, else over the round.
   const revealCombo=end=>{
     if(!cur || !cur.combo || !(end || !oneCombo)) return;
     cur.revealed=true;
     if(comboWin && !cur.comboBy){
       let best=[];
-      cur.turns.forEach(t=>{ if(t.skip) return;
-        const d=t.rnd ? (t.o||[]) : (t.d||[]), n={p:t.p, d, ...comboNear(cur.combo, d)};
+      const rds = oneCombo ? rounds.concat(rounds.includes(cur)?[]:[cur]) : [cur];
+      rds.forEach(rd=>rd.turns.forEach(t=>{ if(t.skip) return;
+        const d=t.rnd ? (t.o||[]) : (t.d||[]), n={p:t.p, r:rd.r, d, ...comboNear(cur.combo, d)};
         const c=best.length ? (n.hits-best[0].hits) || (best[0].dist-n.dist) : 1;
-        if(c>0) best=[n]; else if(c===0) best.push(n); });
+        if(c>0) best=[n]; else if(c===0) best.push(n); }));
       cur.near=best;
     }
   };
@@ -885,7 +888,7 @@ const RULE_DEFS=[
   {k:'vault26', name:'26 vault', needs:['timmy','c26','trade26'], text:x=>`Each player has a vault that lasts from game to game. Put a banked 26 in the vault during the game or on the result screen, and take it out in a later game to use it there. Only one 26 per player can go into a vault each game (sending one to someone else's vault counts too). Banked 26s left outside the vault are lost when the game ends.`},
   {k:'f123', name:'123 finish', needs:['timmy'], text:x=>`In the last round and in overtime, if you start your turn on exactly 123, you can also win by hitting the 1, the 2 and the 3, in that order. Any ring counts (single, double or treble). Normal checkouts from 123 still work too.`},
   {k:'roll', name:'Stellrunde roll', needs:['timmy'], text:x=>`In the Stellrunde, after your darts, you can swap your result for a random one: three virtual darts that land anywhere on the board, each field as likely as its area. Totals around 30 to 40 come up most often, 180 about once in 43 million. A random result is final and can't be undone.`},
-  {k:'combo', name:"Timmy's combo", needs:['timmy'], text:x=>`Every round, Timmy secretly thinks of three different numbers. Whoever hits all three with their three darts, in any order and any ring, wins the game on the spot, whatever their score and even if the darts would bust. When the round is over and nobody hit them, Timmy shows his numbers and who came closest: most of his numbers hit first, then the other darts nearest to the numbers they missed, counted in segments round the board (bull and misses count as furthest away). Then he thinks of new numbers for the next round.`},
+  {k:'combo', name:"Timmy's combo", needs:['timmy'], text:x=>`When a game starts, Timmy secretly thinks of three different numbers, and they stay the same for the whole game. Whoever hits all three with their three darts, in any order and any ring, wins the game on the spot, whatever their score and even if the darts would bust. If nobody hits them, Timmy shows his numbers when the game is over, along with the three darts that came closest all game: most of his numbers hit first, then the other darts nearest to the numbers they missed, counted in segments round the board (bull and misses count as furthest away).`},
   {k:'skip', name:'Skip your turn', text:x=>`Instead of throwing, you can skip your turn and your score stays where it is. Handy in the last round when you can't finish with three darts: skipping there ends your game, like a turn without a 26.`},
 ];
 const ruleName=k=>(RULE_DEFS.find(d=>d.k===k)||{}).name||k;
@@ -1109,14 +1112,14 @@ function padBoard(locked){
       <circle r="117" class="surround"/>${parts.join('')}${hit.join('')}<g class="nums">${labels.join('')}</g>
     </svg></div>`;
 }
-// Who came closest to Timmy's combo in a round nobody hit it (games where the combo wins).
+// Who came closest to Timmy's combo when nobody hit it (games where the combo wins): over the game, or the round.
 function nearTxt(rd, plain){
   const who=id=> plain ? nm(id) : esc(nm(id));
   if(!rd.near) return '';
   if(!rd.near.length) return 'Nobody threw at it.';
   const h=rd.near[0].hits, d=rd.near[0].dist;
   const how = h ? `${h} of 3 hit${d?`, the rest ${d} segment${d>1?'s':''} off`:''}` : `${d} segment${d>1?'s':''} off in all`;
-  return `Closest: ${rd.near.map(n=>`${who(n.p)} (${n.d.length?n.d.map(dartText).join(' · '):'no darts'})`).join(' and ')}, ${how}.`;
+  return `Closest${rd.game?' this game':''}: ${rd.near.map(n=>`${who(n.p)} (${rd.game?`round ${n.r}: `:''}${n.d.length?n.d.map(dartText).join(' · '):'no darts'})`).join(' and ')}, ${how}.`;
 }
 function gameHTML(g){
   let st=replay(g);
@@ -1154,7 +1157,7 @@ function gameHTML(g){
       : fh
       ? `<div class="combo"><span class="eyebrow">Timmy's combo</span><b class="num"><i class="hit">${comboTxt(c.combo,any)}</i></b><span class="note">${esc(nm(fh.p))} hit it in round ${first.r}${fh.bonus?`: −${fh.bonus}`:''}. Used up for this game.</span></div>`
       : c.win
-      ? `<div class="combo"><span class="eyebrow">Timmy's combo</span><b class="num">? · ? · ?</b><span class="note">secret, new every round: hit his three numbers in any order and any ring and you win the game</span></div>`
+      ? `<div class="combo"><span class="eyebrow">Timmy's combo</span><b class="num">? · ? · ?</b><span class="note">secret, ${c.game?'the same all game':'new every round'}: hit his three numbers in any order and any ring and you win the game</span></div>`
       : `<div class="combo"><span class="eyebrow">Timmy's combo</span><b class="num">${any?'? · ? · ?':'? → ? → ?'}</b><span class="note">secret${c.game?', the same all game':''}: the first to hit his three numbers ${any?'in any order':'in order'} gets ${COMBO_BONUS} more off</span></div>`;
     if(prev && prev.r===st.r-1) comboBar+=`<p class="legend">Round ${prev.r}: Timmy's combo was <b class="sisal">${comboTxt(prev.combo,prev.any)}</b>. ${prevHit ? `${esc(nm(prevHit.p))} hit it${prevHit.bonus?`: −${prevHit.bonus}`:''}.` : prev.near ? nearTxt(prev) : 'Nobody hit it.'}</p>`;
   }
@@ -1319,7 +1322,7 @@ function resultHTML(g){
   }
   { const lr=st.rounds[st.rounds.length-1];
     if(lr && lr.combo && lr.win){
-      if(!lr.comboBy) detail+=` Timmy's combo in the last round was <b>${comboTxt(lr.combo,true)}</b>. ${nearTxt(lr)}`;
+      if(!lr.comboBy) detail+=` Timmy's combo ${lr.game?'this game':'in the last round'} was <b>${comboTxt(lr.combo,true)}</b>. ${nearTxt(lr)}`;
     } else if(lr && lr.combo && human){
       if(!lr.any && !lr.comboBy) detail+=` Timmy's secret combo in that round was ${comboTxt(lr.combo)}.`;
       else if(lr.game && !st.rounds.some(rd=>rd.comboBy)) detail+=` Nobody hit Timmy's secret combo this game: it was ${comboTxt(lr.combo,true)}.`;
